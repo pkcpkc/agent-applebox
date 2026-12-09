@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: An idea for pibox
+about: An idea for applebox
 labels: enhancement
 ---
 

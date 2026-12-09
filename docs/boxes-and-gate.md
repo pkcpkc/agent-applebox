@@ -110,5 +110,6 @@ Still unverified (Phase 0 of the plan):
 - that pf filters traffic from vmnet bridges as the anchor expects
 - a running sshd as a non-root LaunchAgent with OpenSSH 10 on macOS
 - a full Claude Code session through the proxy with a real Console key, and `allowedProviders` in managed settings
+- Codex 0.175.0 and opencode 1.19.6 in the image: install, start, and a session through the proxy with a real key
 - `xcodebuild` and SwiftPM under `srt` (agent-gate's side)
 - treehouse worktree pooling: not wired in; plain `git worktree` is used

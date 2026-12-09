@@ -93,18 +93,22 @@ test('doctor checks the service, the network, the config and the image', async (
   assert.match(t, /pf anchor/);
 });
 
-test('shim install writes an executable pi that runs pibox; remove deletes it', async () => {
+test('shim install writes an executable pi that runs applebox; remove deletes it', async () => {
   assert.equal(await run('shim', 'install'), 0);
   const shim = path.join(env.APPLEBOX_HOME!, 'bin', 'pi');
   const body = fs.readFileSync(shim, 'utf8');
   assert.ok(fs.statSync(shim).mode & 0o100);
-  assert.ok(body.includes(process.execPath) && body.includes('bin/applebox.js') && body.includes('APPLEBOX_AGENT=pi exec') && body.includes('run -- "$@"') && body.includes('PIBOX_DISABLE'));
+  assert.ok(body.includes(process.execPath) && body.includes('bin/applebox.js') && body.includes('APPLEBOX_AGENT=pi exec') && body.includes('run -- "$@"') && body.includes('APPLEBOX_DISABLE') && !body.includes('PIBOX'));
   assert.equal(await run('shim', 'remove'), 0);
   assert.ok(!fs.existsSync(shim));
   assert.equal(await run('shim', 'install', 'claude'), 0);
   assert.ok(fs.readFileSync(path.join(env.APPLEBOX_HOME!, 'bin', 'claude'), 'utf8').includes('APPLEBOX_AGENT=claude exec'));
   await assert.rejects(run('shim'), /shim install\|remove/);
-  await assert.rejects(run('shim', 'install', 'codex'), /shim install\|remove/);
+  for (const a of ['codex', 'opencode']) {
+    assert.equal(await run('shim', 'install', a), 0);
+    assert.ok(fs.readFileSync(path.join(env.APPLEBOX_HOME!, 'bin', a), 'utf8').includes(`APPLEBOX_AGENT=${a} exec`));
+  }
+  await assert.rejects(run('shim', 'install', 'aider'), /shim install\|remove \[pi\|claude\|codex\|opencode\]/);
 });
 
 test('usage errors, and how errors are reported', async () => {
@@ -182,12 +186,16 @@ test('firewall shows the anchor and its status; gate setup needs a gate: config'
   assert.match(text(), /FAIL {2}no gate sshd on 127\.0\.0\.1:1\b/);
 });
 
-test('the pibox command is applebox with agent: pi', () => {
+test('applebox is the only command; APPLEBOX_AGENT picks the agent', () => {
   const bin = path.join(startDir, 'bin');
-  const help = execFileSync(process.execPath, [path.join(bin, 'pibox.js'), '--help'], { encoding: 'utf8' });
-  assert.match(help, /^applebox: run a coding agent/);
+  assert.ok(!fs.existsSync(path.join(bin, 'pibox.js')));
+  const help = execFileSync(process.execPath, [path.join(bin, 'applebox.js'), '--help'], { encoding: 'utf8' });
+  assert.match(help, /^applebox: run a coding agent \(pi, Claude Code, Codex or opencode\)/);
+  assert.doesNotMatch(help, /pibox/);
   write(path.join(cwd, 'applebox.yaml'), 'agent: claude\nllm: { anthropic: { upstream: "http://127.0.0.1:1" } }\n');
   const envs = { ...process.env, APPLEBOX_HOME: env.APPLEBOX_HOME, APPLEBOX_KEYCHAIN: 'off', APPLEBOX_AGENT: undefined, PATH: `${fakeContainer().dir}:${process.env.PATH}` };
-  assert.match(execFileSync(process.execPath, [path.join(bin, 'pibox.js'), 'print'], { cwd, encoding: 'utf8', env: envs }), /Agent\s+pi /);
   assert.match(execFileSync(process.execPath, [path.join(bin, 'applebox.js'), 'print'], { cwd, encoding: 'utf8', env: envs }), /Agent\s+claude /);
+  const codex = execFileSync(process.execPath, [path.join(bin, 'applebox.js'), 'print'], { cwd, encoding: 'utf8', env: { ...envs, APPLEBOX_AGENT: 'codex' } });
+  assert.match(codex, /Agent\s+codex 0\.175\.0/);
+  assert.match(codex, /\/llm\/anthropic/);
 });

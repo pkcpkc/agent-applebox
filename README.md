@@ -1,12 +1,15 @@
 # applebox
 
-[![CI](https://github.com/pkcpkc/pi-apple-container/actions/workflows/ci.yml/badge.svg)](https://github.com/pkcpkc/pi-apple-container/actions/workflows/ci.yml)
+<p align="center">
+  <img src="agent-applebox.png" alt="applebox" width="480">
+</p>
+
+[![CI](https://github.com/pkcpkc/agent-applebox/actions/workflows/ci.yml/badge.svg)](https://github.com/pkcpkc/agent-applebox/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Run a coding agent ([pi](https://pi.dev) or [Claude Code](https://code.claude.com)) in an Apple container. Your API
-keys stay on the Mac, the network is locked down, and Xcode is reachable only through a narrow SSH gate.**
-
-applebox is the generalized successor of `pibox`. The `pibox` command still works: it is applebox with `agent: pi`.
+**Run a coding agent ([pi](https://pi.dev), [Claude Code](https://code.claude.com),
+[Codex](https://github.com/openai/codex) or [opencode](https://opencode.ai)) in an Apple container. Your API keys stay
+on the Mac, the network is locked down, and Xcode is reachable only through a narrow SSH gate.**
 
 ```mermaid
 flowchart LR
@@ -18,7 +21,7 @@ flowchart LR
     xcode[("Xcode · simulator")]
   end
   subgraph box["Apple container · own network · read-only root · no DNS"]
-    agent["pi / claude"]
+    agent["pi / claude / codex / opencode"]
     shims["xcodebuild · xcrun · adb shims"]
   end
   agent -->|"run token"| proxy
@@ -30,7 +33,8 @@ flowchart LR
 ```
 
 - **No keys in the box:** the agent gets a token made fresh for each run, and the proxy on the Mac swaps in the real
-  key. Claude Code runs with a Console API key through `ANTHROPIC_BASE_URL`; its OAuth login never enters the box.
+  key. Claude Code, Codex and opencode are pointed at the proxy with API keys; their logins (OAuth, ChatGPT,
+  `auth.json`) never enter the box.
 - **One network per box:** each run (or box) gets its own host-only `/24`, so boxes cannot see each other. A pf
   anchor (`applebox firewall --install`) limits box networks to the proxy and the gate on the Mac.
 - **Allowlisted egress:** blocked requests say how to allow them; `egress: open` removes the limit.
@@ -48,7 +52,7 @@ Needs an Apple silicon Mac, Apple's [`container`](https://github.com/apple/conta
 1.7) and Node.js 22 or later.
 
 ```sh
-npm install -g agent-applebox       # the `applebox` and `pibox` commands (until it is published: npm link in a checkout)
+npm install -g agent-applebox       # the `applebox` command (until it is published: npm link in a checkout)
 container system start
 cd your-project && applebox         # pi, in a box
 ```
@@ -59,6 +63,14 @@ With Claude Code:
 applebox secret set anthropic       # a Console API key, into the Keychain
 echo 'agent: claude' > applebox.yaml
 applebox                            # claude, in a box
+```
+
+With Codex or opencode:
+
+```sh
+applebox secret set openai          # an OpenAI API key (opencode: any provider it knows, e.g. anthropic)
+echo 'agent: codex' > applebox.yaml # or agent: opencode
+applebox
 ```
 
 ## Docs
@@ -78,20 +90,12 @@ Each one has its own Dockerfile, built on applebox's base image.
 |---|---|
 | [minimal](examples/minimal) | Your pi, in a box |
 | [claude](examples/claude) | Claude Code with a Console API key |
+| [codex](examples/codex) | Codex CLI with an OpenAI API key |
+| [opencode](examples/opencode) | opencode with any provider's API key |
 | [review](examples/review) | The project read-only, results in `./out` |
 | [multistage](examples/multistage) | A tool taken out of another image |
 | [open](examples/open) | No egress limit |
 | [host-app](examples/host-app) | An app embeds pi over RPC; runs without keys |
-
-## Moving from pibox
-
-- `pibox.yaml` is still read; `applebox init` writes `applebox.yaml`.
-- `~/.pibox` is still used when there is no `~/.applebox` (or set `APPLEBOX_HOME`).
-- Keys stored under the Keychain service `pibox` are still found; new ones go to `applebox`.
-- In Dockerfiles, `ARG PIBOX_BASE` / `FROM ${PIBOX_BASE}` still work; `APPLEBOX_BASE` is the new name.
-- In the box, the run token is `$APPLEBOX_TOKEN` (was `$PIBOX_TOKEN`) and outputs are in `$APPLEBOX_OUTPUTS`
-  (`$PIBOX_OUTPUTS` is still set).
-- The shared `pibox` network is no longer used: `container network delete pibox`.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE).
 applebox is not affiliated with Apple, Anthropic or pi.

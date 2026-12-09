@@ -174,7 +174,6 @@ export function makePlan(cfg: Config, cmd: Command, gateway: string, port: numbe
   const mkdirs: string[] = [...agent.mkdirs];
   const env: Record<string, string> = {
     APPLEBOX: '1',
-    PIBOX: '1',
     APPLEBOX_AGENT: cfg.agent,
     APPLEBOX_PROXY_ADDR: `${gateway}:${port}`,
     ...agent.env,
@@ -216,7 +215,6 @@ export function makePlan(cfg: Config, cmd: Command, gateway: string, port: numbe
     binds.push(cfg.outputs);
     mkdirs.push(cfg.outputs.host);
     env.APPLEBOX_OUTPUTS = cfg.outputs.at;
-    env.PIBOX_OUTPUTS = cfg.outputs.at;
   }
   binds.push(...cfg.mounts);
 

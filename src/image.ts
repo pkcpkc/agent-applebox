@@ -56,16 +56,16 @@ CMD ["${agent.name}"]
 `;
 }
 
-/** `${APPLEBOX_BASE}`, and pibox's `${PIBOX_BASE}`. */
-const BASE_REF = /\$\{(?:APPLEBOX|PIBOX)_BASE\}|\$(?:APPLEBOX|PIBOX)_BASE\b/g;
-const HAS_BASE_REF = /\$\{(?:APPLEBOX|PIBOX)_BASE\}|\$(?:APPLEBOX|PIBOX)_BASE\b/;
+/** `${APPLEBOX_BASE}` or `$APPLEBOX_BASE`. */
+const BASE_REF = /\$\{APPLEBOX_BASE\}|\$APPLEBOX_BASE\b/g;
+const HAS_BASE_REF = /\$\{APPLEBOX_BASE\}|\$APPLEBOX_BASE\b/;
 
 export class DockerfileError extends Error {}
 
 /**
  * The user's Dockerfile on top of the base stage: its `ARG APPLEBOX_BASE` lines go (the base is a stage of this build,
  * not a pulled image) and `${APPLEBOX_BASE}` becomes that stage. Its last stage must start from the base, or the agent
- * is missing. `PIBOX_BASE` works the same.
+ * is missing.
  */
 export function composeDockerfile(agent: AgentImage, user: string | null): string {
   const base = baseStage(agent);
@@ -76,11 +76,11 @@ export function composeDockerfile(agent: AgentImage, user: string | null): strin
   const last = froms[froms.length - 1]!;
   const lastIsBase = HAS_BASE_REF.test(last) || last.toLowerCase() === BASE_STAGE || stages.has(last.toLowerCase());
   if (!lastIsBase) throw new DockerfileError(`The Dockerfile's last stage starts FROM ${last}: start it FROM \${APPLEBOX_BASE} (with ARG APPLEBOX_BASE above), so the agent is in the image`);
-  const body = user.replace(/^\s*ARG\s+(?:APPLEBOX|PIBOX)_BASE\b.*$/gim, '').replace(BASE_REF, BASE_STAGE);
+  const body = user.replace(/^\s*ARG\s+APPLEBOX_BASE\b.*$/gim, '').replace(BASE_REF, BASE_STAGE);
   return `${base}\n# ---- user Dockerfile ----\n${body.trimStart()}`;
 }
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.applebox', '.pibox', '.venv', '__pycache__']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.applebox', '.venv', '__pycache__']);
 
 /**
  * The context paths the Dockerfile copies from (COPY/ADD without --from, relative to the context); null when one is a

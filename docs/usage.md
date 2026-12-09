@@ -4,7 +4,7 @@
 
 | Command | What it does |
 |---|---|
-| `applebox [agent args]` | Runs the agent (pi or claude) in a box (the same as `applebox run`) |
+| `applebox [agent args]` | Runs the agent (pi, claude, codex or opencode) in a box (the same as `applebox run`). Agent arguments that are applebox commands go after `--`: `applebox -- run "hi"` |
 | `applebox shell [cmd…]` | Opens bash (or runs a command) in a box; `pi` typed there works the same |
 | `applebox up` | Keeps a box up; Ctrl-C stops it |
 | `applebox attach [agent args]` | Runs the agent in the box that is up; `attach shell` gives bash |
@@ -16,7 +16,7 @@
 | `applebox secret set\|rm <name>` | Stores or deletes a key in the Keychain |
 | `applebox build [--no-cache]` | Builds the image now |
 | `applebox init` | Writes a starter `applebox.yaml` |
-| `applebox shim install\|remove [pi\|claude]` | Installs or removes `~/.applebox/bin/pi` (or `claude`), which runs it in a box, for apps and scripts that start it |
+| `applebox shim install\|remove [pi\|claude\|codex\|opencode]` | Installs or removes `~/.applebox/bin/pi` (or `claude`, `codex`, `opencode`), which runs it in a box, for apps and scripts that start it |
 | `applebox create <repo> [--branch <ref>]` | Makes a box: worktree, branch, network, gate key, simulator ([Boxes and the gate](boxes-and-gate.md)) |
 | `applebox boxes` | Lists the boxes |
 | `applebox run <id>` / `--box <id> <command>` | Runs in a box (also `shell`, `up`, `attach`, `print`) |
@@ -25,8 +25,7 @@
 | `applebox firewall [--install\|--uninstall]` | Shows, installs or removes the pf anchor |
 | `applebox gate setup [--load]` | Writes the gate's sshd config and LaunchAgent |
 
-`-c <file>` picks a config instead of the nearest `applebox.yaml` (or `pibox.yaml`). `pibox` is the same command
-with `agent: pi`.
+`-c <file>` picks a config instead of the nearest `applebox.yaml`.
 
 ```mermaid
 flowchart LR
@@ -42,16 +41,18 @@ nearest `applebox.yaml`. Later files win, and lists add up. `${VAR}` and `${VAR:
 
 | Key | Default | |
 |---|---|---|
-| `agent` | `pi` | `pi` or `claude` (Claude Code). `$APPLEBOX_AGENT` wins |
-| `pi_version` / `claude_version` | `1.6.0` / `2.1.337` | The version the image installs |
+| `agent` | `pi` | `pi`, `claude` (Claude Code), `codex` (Codex CLI) or `opencode`. `$APPLEBOX_AGENT` wins |
+| `pi_version` / `claude_version` / `codex_version` / `opencode_version` | `1.6.0` / `2.1.337` / `0.175.0` / `1.19.6` | The version the image installs |
 | `dockerfile` | none | A normal Dockerfile. Start it with `ARG APPLEBOX_BASE` / `FROM ${APPLEBOX_BASE}` |
 | `pi` | `host` | pi dirs, layered: `host` (your pi, without its keys), paths, or `none` |
 | `claude` | `host` | Claude Code dirs, layered: `host` (`~/.claude`: CLAUDE.md, settings, skills, agents, commands; never credentials), paths, or `none` |
+| `codex` | `host` | Codex homes, layered: `host` (`$CODEX_HOME` or `~/.codex`: config.toml cleaned, AGENTS.md, prompts, skills, rules; never `auth.json`, history or sessions), paths, or `none` |
+| `opencode` | `host` | opencode config dirs, layered: `host` (`~/.config/opencode`: opencode.json cleaned, AGENTS.md, agents, commands, modes, plugins, skills, themes), paths, or `none` |
 | `workdir` | `.`, `rw`, at its own path | `{ path, at, mode }`, or `false` for none |
 | `outputs` | none | A read-write folder for results, listed when the run ends |
 | `mounts` | none | `{ src, dst?, mode: ro\|rw }` |
-| `sessions` | `project` | `project` (next to your pi's sessions), `isolated`, `ephemeral`, or a path |
-| `llm` | your pi's providers | `<provider>: { secret, upstream }` |
+| `sessions` | `project` | `project` (next to your pi's or Claude Code's sessions; Codex and opencode: as `isolated`), `isolated` (`~/.applebox/<name>`), `ephemeral`, or a path |
+| `llm` | your pi's providers (Codex, opencode: those with a key variable set) | `<provider>: { secret, upstream }` |
 | `services` | none | `<name>: { url, secret, export: { url, token } }`: a service on the Mac, its key swapped in |
 | `egress` | `{ allow: [] }` | Allowlist entries, or `open` |
 | `ports` | none | `"[addr:]hostPort:boxPort"` |
@@ -76,7 +77,12 @@ For Claude Code: `llm.anthropic.secret`, the Keychain item `applebox` / `anthrop
 be a Console API key, billed per token: a subscription login would have to live in the box. `llm.anthropic.upstream`
 points the route at a gateway (LiteLLM, for example) instead of `https://api.anthropic.com`.
 
-Keys stored by pibox (Keychain service `pibox`) are still found.
+For Codex and opencode, each provider in `llm:` (without `llm:`: each built-in one whose key variable is set on the
+Mac; for Codex otherwise `openai`) takes `secret:`, then the Keychain item `applebox` / `<provider>`, then
+`<PROVIDER>_API_KEY`. Codex gets a provider `applebox-<id>` per route with `env_key = "APPLEBOX_TOKEN"`; each must
+serve the OpenAI Responses API. opencode gets `providers.<id>.settings` with the proxy as `baseURL` and
+`{env:APPLEBOX_TOKEN}` as `apiKey`, and only those providers enabled. Neither agent's login (`codex login`,
+`opencode auth login`) enters the box.
 
 ## Egress
 

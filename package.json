@@ -1,11 +1,13 @@
 {
   "name": "agent-applebox",
-  "version": "0.1.0",
-  "description": "applebox: run coding agents (pi, Claude Code) in Apple containers. API keys stay on the Mac, egress goes through an allowlisting proxy, Xcode is reachable only through an SSH gate.",
+  "version": "0.2.0",
+  "description": "applebox: run coding agents (pi, Claude Code, Codex, opencode) in Apple containers. API keys stay on the Mac, egress goes through an allowlisting proxy, Xcode is reachable only through an SSH gate.",
   "keywords": [
     "applebox",
     "pi",
     "claude-code",
+    "codex",
+    "opencode",
     "coding-agent",
     "ai-agent",
     "sandbox",
@@ -21,14 +23,13 @@
   "author": "Paul Hackenberger",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/pkcpkc/pi-apple-container.git"
+    "url": "git+https://github.com/pkcpkc/agent-applebox.git"
   },
-  "homepage": "https://github.com/pkcpkc/pi-apple-container#readme",
-  "bugs": "https://github.com/pkcpkc/pi-apple-container/issues",
+  "homepage": "https://github.com/pkcpkc/agent-applebox#readme",
+  "bugs": "https://github.com/pkcpkc/agent-applebox/issues",
   "type": "module",
   "bin": {
-    "applebox": "bin/applebox.js",
-    "pibox": "bin/pibox.js"
+    "applebox": "bin/applebox.js"
   },
   "files": [
     "bin",
@@ -52,11 +53,12 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run build && node bin/applebox.js --help > /dev/null && node bin/pibox.js --help > /dev/null",
+    "check": "npm run typecheck && npm test && npm run build && node bin/applebox.js --help > /dev/null",
     "prepare": "npm run build",
     "prepublishOnly": "npm run check"
   },
   "dependencies": {
+    "smol-toml": "^1.9.1",
     "yaml": "^2.8.0",
     "zod": "^3.25.0"
   },

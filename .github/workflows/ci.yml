@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    # pibox targets Apple silicon Macs; the tests need no container runtime
+    # applebox targets Apple silicon Macs; the tests need no container runtime
     runs-on: macos-latest
     strategy:
       matrix:

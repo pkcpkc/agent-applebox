@@ -19,7 +19,7 @@ import { BUILTIN } from './providers.ts';
 import { deleteSecret, SecretError, storeSecret } from './secrets.ts';
 import { attachArgs, boxUpPath, ensureImage, isAlive, makePlan, PROXY_PORT, readUpFile, readUpState, runSandbox, TOKEN_VALUE, type Command } from './session.ts';
 
-const HELP = `applebox: run a coding agent (pi or Claude Code) in an Apple container. Keys stay on the Mac, egress only to
+const HELP = `applebox: run a coding agent (pi, Claude Code, Codex or opencode) in an Apple container. Keys stay on the Mac, egress only to
 allowlisted hosts, Xcode and the simulator only through a narrow SSH gate.
 
 Usage: applebox [-c applebox.yaml] [--box <id>] <command>
@@ -38,7 +38,7 @@ Usage: applebox [-c applebox.yaml] [--box <id>] <command>
   secret set <name>    Store a key in the Keychain (service "applebox"), e.g. secret set anthropic
   secret rm <name>     Delete it
   doctor               Check the container service, networks, keys, the firewall and the gate
-  shim install|remove [agent]  A \`pi\` (or \`claude\`) command in ~/.applebox/bin that runs it in a box
+  shim install|remove [agent]  A \`pi\` (or \`claude\`, \`codex\`, \`opencode\`) command in ~/.applebox/bin that runs it in a box
 
 Boxes: a worktree on its own branch, its own network, and (with gate:) its own gate key, simulator and DerivedData
   create <repo> [--branch <ref>]  Make a box from a repository (branch agent/<id>, from <ref> or HEAD)
@@ -51,8 +51,7 @@ Host setup (once per Mac)
   firewall [--install|--uninstall]  Show, install or remove the pf anchor (box networks reach only the proxy and the gate)
   gate setup [--load]  Write the gate's sshd config, host key and LaunchAgent (--load starts it)
 
-Without an applebox.yaml: this folder (read-write, at its own path), this Mac's pi without its keys, no egress.
-\`pibox\` is the same command with agent: pi.`;
+Without an applebox.yaml: this folder (read-write, at its own path), this Mac's pi without its keys, no egress.`;
 
 const COMMANDS = new Set(['run', 'shell', 'up', 'attach', 'build', 'print', 'init', 'allow', 'disallow', 'denied', 'secret', 'doctor', 'shim', 'create', 'boxes', 'destroy', 'push', 'firewall', 'gate', 'help']);
 
@@ -201,8 +200,11 @@ async function print(c: Config, box: BoxRecord | null): Promise<number> {
   if (box) console.log(bold('Box    '), `${box.id} ${dim(`(${box.branch}, network ${box.network} ${box.subnet})`)}`);
   console.log(bold('Agent  '), `${c.agent} ${adapterFor(c).version(c)}`);
   console.log(bold('Image  '), plan.image.tag, built ? dim('(built)') : dim('(built on first run)'));
+  const layers = (dirs: string[], what: string) => (dirs.length ? dirs.join(' + ') + dim(` (${what}; never credentials)`) : dim('none'));
   if (c.agent === 'pi') console.log(bold('pi     '), c.pi.length ? c.pi.map((l) => (l.kind === 'host' ? `host ${dim(`(${l.dir}, without its keys)`)}` : l.dir)).join(' + ') : dim('none'));
-  else console.log(bold('claude '), c.claude.length ? c.claude.join(' + ') + dim(' (settings, skills, agents, commands, CLAUDE.md; never credentials)') : dim('none'));
+  else if (c.agent === 'claude') console.log(bold('claude '), layers(c.claude, 'settings, skills, agents, commands, CLAUDE.md'));
+  else if (c.agent === 'codex') console.log(bold('codex  '), layers(c.codex, 'config.toml, AGENTS.md, prompts, skills, rules'));
+  else console.log(bold('opencode'), layers(c.opencode, 'opencode.json, AGENTS.md, agents, commands, plugins, skills'));
   console.log(bold('\nFolders the box sees'));
   for (const b of plan.spec.binds) console.log(`  ${b.host}${b.at === b.host ? '' : ` → ${b.at}`}  ${dim(b.mode)}`);
   console.log(dim(`  working directory ${plan.spec.cwd}`));
@@ -234,9 +236,11 @@ async function print(c: Config, box: BoxRecord | null): Promise<number> {
 const TEMPLATE = (providers: string[]) => `# applebox: a coding agent in an Apple container. Every key is optional; defaults in the comments.
 # extends: [../shared.yaml]   # other files first; ~/.applebox/defaults.yaml applies to every project
 # name: my-agent              # default: this folder's name
-# agent: pi                   # or claude (Claude Code, with a Console API key through the proxy)
+# agent: pi                   # claude (Claude Code, a Console API key), codex (Codex CLI, OpenAI API key) or opencode
 # pi_version: 1.6.0
 # claude_version: 2.1.337
+# codex_version: 0.175.0
+# opencode_version: 1.19.6
 
 # A normal Dockerfile for extra tools. Start it with:
 #   ARG APPLEBOX_BASE
@@ -246,12 +250,14 @@ const TEMPLATE = (providers: string[]) => `# applebox: a coding agent in an Appl
 # Agent config layered into the box (host = this Mac's; never its keys or logins)
 # pi: [host]                  # or ./pi, or [host, ./pi], or none
 # claude: [host]              # ~/.claude: CLAUDE.md, settings, skills, agents, commands
+# codex: [host]               # ~/.codex: config.toml (cleaned), AGENTS.md, prompts, skills, rules
+# opencode: [host]            # ~/.config/opencode: opencode.json (cleaned), AGENTS.md, agents, commands, plugins
 
 # workdir: .                  # read-write at its own path; { path: ., at: /work, mode: ro } or false
 # outputs: ./applebox-out     # a folder for results; listed when the run ends
 mounts: []
 #  - { src: ~/refs, mode: ro }          # at the same path; dst: /refs to move it
-# sessions: project           # next to this Mac's sessions; isolated | ephemeral | <path>
+# sessions: project           # next to this Mac's sessions (codex, opencode: in ~/.applebox); isolated | ephemeral | <path>
 
 # The proxy adds the real key; the box only gets a per-run token.
 # A key is looked up in: secret below, Keychain "applebox"/<provider>, models.json apiKey, pi's auth.json, <PROVIDER>_API_KEY.
@@ -323,8 +329,8 @@ async function allowPending(c: Config): Promise<number> {
 }
 
 const SHIM = (agent: AgentName, node: string, bin: string) => `#!/bin/bash
-# applebox shim: \`${agent}\` runs in an applebox sandbox. APPLEBOX_DISABLE=1 (or PIBOX_DISABLE=1) runs the real ${agent} instead.
-if [ -n "\${APPLEBOX_DISABLE:-}\${PIBOX_DISABLE:-}" ]; then
+# applebox shim: \`${agent}\` runs in an applebox sandbox. APPLEBOX_DISABLE=1 runs the real ${agent} instead.
+if [ -n "\${APPLEBOX_DISABLE:-}" ]; then
   self="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
   IFS=: read -ra dirs <<< "$PATH"
   for d in "\${dirs[@]}"; do [ "$d" != "$self" ] && [ -x "$d/${agent}" ] && exec "$d/${agent}" "$@"; done
@@ -343,7 +349,7 @@ function shim(sub: string | undefined, agentArg: string | undefined): number {
     console.log(`Removed ${file}`);
     return 0;
   }
-  if (sub !== 'install') throw new ConfigError('applebox shim install|remove [pi|claude]');
+  if (sub !== 'install') throw new ConfigError(`applebox shim install|remove [${AGENTS.join('|')}]`);
   fs.mkdirSync(dir, { recursive: true });
   const bin = fs.realpathSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'applebox.js'));
   fs.writeFileSync(file, SHIM(agent, process.execPath, bin), { mode: 0o755 });
@@ -353,9 +359,8 @@ function shim(sub: string | undefined, agentArg: string | undefined): number {
 
 function init(cwd: string): number {
   const file = path.join(cwd, CONFIG_FILE);
-  const old = path.join(cwd, 'pibox.yaml');
-  if (fs.existsSync(file) || fs.existsSync(old)) {
-    console.log(`${fs.existsSync(file) ? file : old} exists`);
+  if (fs.existsSync(file)) {
+    console.log(`${file} exists`);
     return 1;
   }
   const detected = Object.entries(BUILTIN).filter(([, b]) => b.env && process.env[b.env]).map(([id]) => id);
@@ -524,7 +529,6 @@ async function doctor(cfg: () => Config): Promise<number> {
         if (!n.hostOnly) fail(`network "${n.name}" is not host-only (container network delete ${n.name})`);
         else warn(`network "${n.name}" belongs to no box or run: container network delete ${n.name}`);
       }
-      if (nets.some((n) => n.name === 'pibox')) warn('the old shared network "pibox" is not used any more: container network delete pibox');
     }
   } catch (e) {
     fail((e as Error).message);

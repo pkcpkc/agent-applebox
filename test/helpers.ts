@@ -12,6 +12,8 @@ export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
     APPLEBOX_WORKTREES: path.join(home, 'worktrees'),
     PI_CODING_AGENT_DIR: path.join(home, 'agent'),
     CLAUDE_CONFIG_DIR: path.join(home, 'claude'),
+    CODEX_HOME: path.join(home, 'codex'),
+    XDG_CONFIG_HOME: path.join(home, 'xdg'),
     APPLEBOX_KEYCHAIN: 'off',
     HOME: home,
     PATH: process.env.PATH,

@@ -1,0 +1,12 @@
+# opencode in a box, with API keys that stay on the Mac.
+#   applebox secret set anthropic       # once: the key goes into the Keychain
+#   cd examples/opencode && applebox -- run "explain this repo"
+agent: opencode
+dockerfile: ./Dockerfile
+# opencode: [host]                     # your ~/.config/opencode: opencode.json (cleaned), AGENTS.md, agents, commands, plugins
+llm:
+  anthropic: {}                        # one entry per opencode provider id; secret: keychain:<id> | env:NAME
+#  openai: {}
+workdir: ../..
+egress:
+  allow: [registry.npmjs.org]
