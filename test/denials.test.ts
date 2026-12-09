@@ -18,7 +18,7 @@ test('every event is logged; denials are summed up once per destination', () => 
   const text = r.summary();
   assert.match(text, /blocked 2 destinations/);
   assert.match(text, /example\.com {2}\(2×\)/);
-  assert.match(text, /pibox allow example\.com db\.local:5432/);
+  assert.match(text, /applebox allow example\.com db\.local:5432/);
   assert.equal(new DenialReporter(tmp(), 'off').summary(), '');
 });
 
@@ -39,7 +39,7 @@ test('in stderr mode each destination is reported once, as it happens', () => {
     r.record(event('allow', 'pypi.org'));
     const lines = write.mock.calls.map((c) => String(c[0]));
     assert.equal(lines.length, 1);
-    assert.match(lines[0]!, /Blocked example\.com:443\. Allow it: pibox allow example\.com/);
+    assert.match(lines[0]!, /Blocked example\.com:443\. Allow it: applebox allow example\.com/);
   } finally {
     write.mockRestore();
   }

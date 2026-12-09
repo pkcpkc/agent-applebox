@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// An app driving pi in a pibox (e.g. a chat panel in your own app), runnable without any API key:
+// An app driving pi in an applebox box (e.g. a chat panel in your own app), runnable without any API key:
 //   node examples/host-app/app.mjs
 //
-// The app serves three things on 127.0.0.1, all reached by the box only through the pibox proxy:
+// The app serves three things on 127.0.0.1, all reached by the box only through the applebox proxy:
 //   /v1/chat/completions  a scripted "model" (stands in for the app's LLM gateway)
 //   /api/orders/:id       the app's own API, which pi's extension calls (needs the app's token)
-// It starts `pibox run -- --mode rpc`, sends one prompt, prints pi's events, and reads the artifact pi wrote.
+// It starts `applebox run -- --mode rpc`, sends one prompt, prints pi's events, and reads the artifact pi wrote.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.APP_PORT ?? 18790);
 const TOKEN = crypto.randomBytes(16).toString('hex'); // the app's real token: it stays here
 const OUT = path.join(here, 'out');
-const pibox = path.join(here, '..', '..', 'bin', 'pibox.js');
+const applebox = path.join(here, '..', '..', 'bin', 'applebox.js');
 const seen = [];
 
 const ORDERS = { 42: { customer: 'Ada Lovelace', items: [{ name: 'Difference engine gear', qty: 3, price: 12.5 }, { name: 'Punch cards (box)', qty: 2, price: 4 }] } };
@@ -90,7 +90,7 @@ function records(stream, onRecord) {
 
 server.listen(PORT, '127.0.0.1', () => {
   fs.rmSync(path.join(OUT, 'invoice-42.md'), { force: true });
-  const pi = spawn(process.execPath, [pibox, '-c', path.join(here, 'pibox.yaml'), 'run', '--', '--mode', 'rpc'], {
+  const pi = spawn(process.execPath, [applebox, '-c', path.join(here, 'applebox.yaml'), 'run', '--', '--mode', 'rpc'], {
     env: { ...process.env, APP_TOKEN: TOKEN, APP_PORT: String(PORT) },
     stdio: ['pipe', 'pipe', 'inherit'],
   });

@@ -1,10 +1,10 @@
 # Artifacts: pi reads a project it must not change and writes its results to a folder on the Mac.
 #
-#   cd examples/review && pibox -p "Review ../.. for bugs. Write review.md and a todo.json of fixes to the outputs folder."
+#   cd examples/review && applebox -p "Review ../.. for bugs. Write review.md and a todo.json of fixes to the outputs folder."
 #
 # - The project is mounted read-only at its own path: pi cannot change it.
 # - ./out is mounted read-write: whatever pi saves there is on the Mac at once, and the run ends with a list of it.
-# - pi is told both (the box notice names the paths); $PIBOX_OUTPUTS holds the outputs path for scripts.
+# - pi is told both (the box notice names the paths); $APPLEBOX_OUTPUTS holds the outputs path for scripts.
 dockerfile: ./Dockerfile      # shellcheck, jq, tree for the review
 workdir: { path: ../.., mode: ro }
 outputs: ./out

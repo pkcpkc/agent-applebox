@@ -8,7 +8,7 @@ the shape before you write it.
 ```sh
 git clone https://github.com/pkcpkc/pi-apple-container.git && cd pi-apple-container
 npm install          # also builds dist/
-npm link             # `pibox` on your PATH, running this checkout
+npm link             # `applebox` and `pibox` on your PATH, running this checkout
 ```
 
 A checkout runs `src/` directly (Node ≥ 23.6 strips the types), so there is nothing to rebuild while developing. The
@@ -22,13 +22,13 @@ node examples/host-app/app.mjs    # end to end against the real container servic
 ```
 
 The unit and proxy tests need no container. To check that behavior around the container is still right, run the
-host-app demo and `pibox shell` with the change. These are macOS-only and not in CI.
+host-app demo and `applebox shell` with the change. These are macOS-only and not in CI.
 
 ## Guidelines
 
 - **Security first.** A change must not let a key, a Mac file or an unlisted host reach the box. If it touches the
-  proxy, mounts, the agent dir copy or env handling, say so in the PR and add a test that shows the boundary holds.
-- **Defaults first.** A new option should have a default that is right for most people, and `pibox print` should
+  proxy, mounts, the agent dir copy, env handling, networks, the gate or the git guard, say so in the PR and add a test that shows the boundary holds.
+- **Defaults first.** A new option should have a default that is right for most people, and `applebox print` should
   show its effect.
 - **Generic over specific.** An app integration should work through generic keys (`services:`, `pass_env`,
   `${VAR}`; see `examples/host-app`), not special code.

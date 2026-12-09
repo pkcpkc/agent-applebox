@@ -1,5 +1,5 @@
 # pi with uv, copied out of uv's own image in a multi-stage build.
-#   cd examples/multistage && pibox shell -- bash -c 'uv --version; uvx --version'
+#   cd examples/multistage && applebox shell -- bash -c 'uv --version; uvx --version'
 dockerfile: ./Dockerfile
 
 egress:

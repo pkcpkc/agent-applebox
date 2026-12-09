@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import { loadConfig } from '../src/config.ts';
-import { composeDockerfile, planImage } from '../src/image.ts';
+import { agentImage, composeDockerfile, planImage } from '../src/image.ts';
 import { cleanEnv } from './helpers.ts';
 
 const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'examples');
@@ -17,7 +17,7 @@ for (const name of examples) {
     assert.ok(fs.existsSync(path.join(dir, 'README.md')), 'README.md');
     const cfg = loadConfig(dir, undefined, cleanEnv({ APP_TOKEN: 'x' }));
     assert.equal(cfg.dockerfile, path.join(dir, 'Dockerfile'));
-    assert.doesNotThrow(() => composeDockerfile(cfg.piVersion, fs.readFileSync(cfg.dockerfile!, 'utf8')));
-    assert.match(planImage(cfg).tag, new RegExp(`^pibox/${cfg.name}:[0-9a-f]{12}$`));
+    assert.doesNotThrow(() => composeDockerfile(agentImage(cfg), fs.readFileSync(cfg.dockerfile!, 'utf8')));
+    assert.match(planImage(cfg).tag, new RegExp(`^applebox/${cfg.name}:[0-9a-f]{12}$`));
   });
 }

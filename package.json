@@ -1,20 +1,50 @@
 {
-  "name": "pi-apple-container",
+  "name": "agent-applebox",
   "version": "0.1.0",
-  "description": "pibox: run the pi coding agent in an Apple container. API keys stay on the Mac, egress goes through an allowlisting proxy.",
-  "keywords": ["pi", "coding-agent", "ai-agent", "sandbox", "apple-container", "macos", "llm", "proxy", "egress", "security"],
+  "description": "applebox: run coding agents (pi, Claude Code) in Apple containers. API keys stay on the Mac, egress goes through an allowlisting proxy, Xcode is reachable only through an SSH gate.",
+  "keywords": [
+    "applebox",
+    "pi",
+    "claude-code",
+    "coding-agent",
+    "ai-agent",
+    "sandbox",
+    "apple-container",
+    "macos",
+    "llm",
+    "proxy",
+    "egress",
+    "security",
+    "xcode"
+  ],
   "license": "MIT",
   "author": "Paul Hackenberger",
-  "repository": { "type": "git", "url": "git+https://github.com/pkcpkc/pi-apple-container.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pkcpkc/pi-apple-container.git"
+  },
   "homepage": "https://github.com/pkcpkc/pi-apple-container#readme",
   "bugs": "https://github.com/pkcpkc/pi-apple-container/issues",
   "type": "module",
   "bin": {
+    "applebox": "bin/applebox.js",
     "pibox": "bin/pibox.js"
   },
-  "files": ["bin", "dist", "docs", "examples", "README.md", "LICENSE", "CHANGELOG.md"],
-  "os": ["darwin"],
-  "cpu": ["arm64"],
+  "files": [
+    "bin",
+    "dist",
+    "docs",
+    "examples",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
   "engines": {
     "node": ">=22"
   },
@@ -22,7 +52,7 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run build && node bin/pibox.js --help > /dev/null",
+    "check": "npm run typecheck && npm test && npm run build && node bin/applebox.js --help > /dev/null && node bin/pibox.js --help > /dev/null",
     "prepare": "npm run build",
     "prepublishOnly": "npm run check"
   },

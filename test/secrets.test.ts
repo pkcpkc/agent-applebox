@@ -15,9 +15,10 @@ test('unknown references are refused with the forms that work', () => {
 });
 
 test('the Keychain can be turned off', () => {
-  const off = { PIBOX_KEYCHAIN: 'off' };
+  const off = { APPLEBOX_KEYCHAIN: 'off' };
   assert.equal(keychainLookup('openai', off), null);
   assert.throws(() => resolveRef('keychain:openai', off), /Keychain is off/);
+  assert.equal(keychainLookup('openai', { PIBOX_KEYCHAIN: 'off' }), null);
 });
 
 test("pi's own key syntax: $NAME, ${NAME}, !command, literal", () => {

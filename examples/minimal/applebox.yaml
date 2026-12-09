@@ -1,4 +1,4 @@
-# Optional. Without this file pibox runs with the defaults.
+# Optional. Without this file applebox runs with the defaults.
 dockerfile: ./Dockerfile      # the base image as is; add tools there
 
 # Let package installs through

@@ -49,5 +49,5 @@ export function writtenSummary(dir: string, files: Written[]): string {
   if (!files.length) return '';
   const rows = files.slice(0, 20).map((f) => `  ${f.isNew ? '+' : '~'} ${f.file}  (${size(f.bytes)})`);
   if (files.length > 20) rows.push(`  … and ${files.length - 20} more`);
-  return `pibox: ${files.length} file${files.length > 1 ? 's' : ''} written to ${dir}:\n${rows.join('\n')}\n`;
+  return `applebox: ${files.length} file${files.length > 1 ? 's' : ''} written to ${dir}:\n${rows.join('\n')}\n`;
 }

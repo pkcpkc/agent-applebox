@@ -28,7 +28,7 @@ export function isAllowed(allow: readonly string[], host: string, port: number):
   return false;
 }
 
-/** The entry `pibox allow` suggests for a denied host:port. */
+/** The entry `applebox allow` suggests for a denied host:port. */
 export const suggestEntry = (host: string, port: number): string => (DEFAULT_PORTS.has(port) ? host : `${host}:${port}`);
 
 const isPublicName = (h: string): boolean =>

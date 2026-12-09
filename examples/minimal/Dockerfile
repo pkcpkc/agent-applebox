@@ -1,7 +1,7 @@
-# The smallest Dockerfile pibox takes: the base image as is (node, pi, git, rg, fd, curl).
+# The smallest Dockerfile applebox takes: the base image as is (node, pi, git, rg, fd, curl).
 # Copy it as a starting point and add your tools below the FROM.
-ARG PIBOX_BASE
-FROM ${PIBOX_BASE}
+ARG APPLEBOX_BASE
+FROM ${APPLEBOX_BASE}
 
 # For example:
 # USER root

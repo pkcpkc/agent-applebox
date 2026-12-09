@@ -1,4 +1,4 @@
-# No egress limit: the box is on a normal NAT network with DNS, and its traffic doesn't go through pibox's proxy.
+# No egress limit: the box is on a normal NAT network with DNS, and its traffic doesn't go through applebox's proxy.
 # ssh, git@ remotes, raw TCP and tools that ignore HTTPS_PROXY all work.
 #
 # What still holds:
@@ -7,6 +7,6 @@
 #   - the root filesystem is read-only
 # What doesn't: the box can reach the internet, your LAN, and anything on this Mac that listens on all interfaces.
 #
-#   cd examples/open && pibox shell -- bash -c 'dig +short example.com; nc -zv example.com 443; ssh -V'
+#   cd examples/open && applebox shell -- bash -c 'dig +short example.com; nc -zv example.com 443; ssh -V'
 dockerfile: ./Dockerfile      # ssh, dig, netcat: tools that need the network itself
 egress: open

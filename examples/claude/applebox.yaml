@@ -1,0 +1,11 @@
+# Claude Code in a box, with a Console API key that stays on the Mac.
+#   applebox secret set anthropic       # once: the key goes into the Keychain
+#   cd examples/claude && applebox -p "explain this repo"
+agent: claude
+dockerfile: ./Dockerfile
+# claude: [host]                       # your ~/.claude: CLAUDE.md, settings, skills, agents, commands (never credentials)
+llm:
+  anthropic: {}                        # secret: keychain:anthropic | env:NAME; upstream: a gateway such as LiteLLM
+workdir: ../..
+egress:
+  allow: [registry.npmjs.org]

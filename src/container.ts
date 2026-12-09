@@ -4,10 +4,23 @@ import type { Bind, Config } from './config.ts';
 
 const run = promisify(execFile);
 
-export const NETWORK = 'pibox';
-/** For `egress: open`: a NAT network (internet and DNS, no proxy in between). */
-export const OPEN_NETWORK = 'pibox-open';
-export const IN = { agent: '/pibox/agent', sessions: '/pibox/sessions' } as const;
+/** Every box network's name starts with this; each box (and each one-off run) gets its own. */
+export const NETWORK_PREFIX = 'applebox-';
+/** For `egress: open`: one shared NAT network (internet and DNS, no proxy in between). */
+export const OPEN_NETWORK = 'applebox-open';
+/** The label on the networks applebox makes, with the box or run id as its value. */
+export const NETWORK_LABEL = 'applebox.box';
+export const IN = { agent: '/applebox/agent', sessions: '/applebox/sessions', gate: '/applebox/gate' } as const;
+
+/**
+ * The address block box networks come from, one /24 each: `10.213.<n>.0/24`, its gateway `.1`. One fixed block lets
+ * the pf anchor name every box at once. $APPLEBOX_SUBNET_POOL (two octets, e.g. `10.99`) moves it.
+ */
+export const subnetPool = (env: NodeJS.ProcessEnv = process.env): string => {
+  const p = env.APPLEBOX_SUBNET_POOL ?? '10.213';
+  if (!/^\d{1,3}\.\d{1,3}$/.test(p)) throw new ContainerError(`APPLEBOX_SUBNET_POOL=${p}: give two octets, e.g. 10.213`);
+  return p;
+};
 
 export class ContainerError extends Error {}
 
@@ -34,7 +47,33 @@ export interface Network {
   nat: boolean;
 }
 
-export async function inspectNetwork(name: string): Promise<Network | null> {
+/** `container network inspect/list` JSON: `configuration` since container 0.12, `config` before. */
+interface RawNetwork {
+  id?: string;
+  config?: { mode?: string; name?: string; labels?: Record<string, string> };
+  configuration?: { mode?: string; name?: string; labels?: Record<string, string> };
+  status?: { ipv4Gateway?: string; ipv4Subnet?: string };
+}
+
+export interface NetworkInfo extends Network {
+  name: string;
+  labels: Record<string, string>;
+}
+
+function toNetwork(raw: RawNetwork): NetworkInfo | null {
+  if (!raw?.status?.ipv4Gateway) return null;
+  const conf = raw.configuration ?? raw.config ?? {};
+  return {
+    name: conf.name ?? raw.id ?? '',
+    gateway: raw.status.ipv4Gateway,
+    subnet: raw.status.ipv4Subnet ?? '',
+    hostOnly: conf.mode === 'hostOnly',
+    nat: conf.mode === 'nat',
+    labels: conf.labels ?? {},
+  };
+}
+
+export async function inspectNetwork(name: string): Promise<NetworkInfo | null> {
   let out: string;
   try {
     out = await cli(['network', 'inspect', name]);
@@ -42,26 +81,78 @@ export async function inspectNetwork(name: string): Promise<Network | null> {
     if (/not running|not installed/.test((err as Error).message)) throw err;
     return null;
   }
-  const [net] = JSON.parse(out || '[]') as { config?: { mode?: string }; status?: { ipv4Gateway?: string; ipv4Subnet?: string } }[];
-  if (!net?.status?.ipv4Gateway) return null;
-  return { gateway: net.status.ipv4Gateway, subnet: net.status.ipv4Subnet ?? '', hostOnly: net.config?.mode === 'hostOnly', nat: net.config?.mode === 'nat' };
+  const [net] = JSON.parse(out || '[]') as RawNetwork[];
+  return net ? toNetwork(net) : null;
+}
+
+export async function listNetworks(): Promise<NetworkInfo[]> {
+  const out = await cli(['network', 'list', '--format', 'json']);
+  return (JSON.parse(out || '[]') as RawNetwork[]).map(toNetwork).filter((n): n is NetworkInfo => n !== null);
+}
+
+/** The first `<pool>.<n>.0/24` no network uses yet. */
+export function freeSubnet(used: string[], pool = subnetPool()): string {
+  const taken = new Set(used);
+  for (let n = 1; n < 255; n++) {
+    const s = `${pool}.${n}.0/24`;
+    if (!taken.has(s)) return s;
+  }
+  throw new ContainerError(`No free /24 left in ${pool}.0.0/16: delete old box networks (applebox doctor lists them)`);
+}
+
+/** Refuses a network that would let the box bypass the proxy (or, for `egress: open`, one without internet). */
+function checkMode(net: NetworkInfo, open: boolean): NetworkInfo {
+  const { name } = net;
+  if (!open && !net.hostOnly) throw new ContainerError(`The network "${name}" is not host-only, so the container would bypass the proxy. Delete it (container network delete ${name}); applebox makes it again with --internal.`);
+  if (open && !net.nat) throw new ContainerError(`The network "${name}" is not a NAT network, so the box would have no internet. Delete it (container network delete ${name}); applebox makes it again.`);
+  return net;
 }
 
 /**
- * pibox's network, made when missing: host-only (`pibox`), or NAT for `egress: open` (`pibox-open`). A host-only
- * network that is not host-only is refused: the container would bypass the proxy.
+ * A box's own host-only network, `applebox-<id>`, made when missing: its own /24 from the pool (`subnet` keeps the one
+ * it had), so no two boxes share a subnet. Labelled with the id, so stale ones can be found.
  */
-export async function ensureNetwork(open = false): Promise<Network> {
-  const name = open ? OPEN_NETWORK : NETWORK;
-  let net = await inspectNetwork(name);
-  if (!net) {
-    await cli(['network', 'create', ...(open ? [] : ['--internal']), name]);
-    net = await inspectNetwork(name);
+export async function ensureBoxNetwork(id: string, subnet?: string): Promise<NetworkInfo> {
+  const name = `${NETWORK_PREFIX}${id}`;
+  const have = await inspectNetwork(name);
+  if (have) return checkMode(have, false);
+  for (let attempt = 0; ; attempt++) {
+    const s = subnet ?? freeSubnet((await listNetworks()).map((n) => n.subnet));
+    try {
+      await cli(['network', 'create', '--internal', '--subnet', s, '--label', `${NETWORK_LABEL}=${id}`, name]);
+      break;
+    } catch (err) {
+      // Another box took the subnet in between: try the next one
+      if (subnet || attempt >= 4 || /not running|not installed/.test((err as Error).message)) throw err;
+    }
   }
+  const net = await inspectNetwork(name);
   if (!net) throw new ContainerError(`Could not make the container network "${name}"`);
-  if (!open && !net.hostOnly) throw new ContainerError(`The network "${name}" is not host-only, so the container would bypass the proxy. Delete it (container network delete ${name}); pibox makes it again with --internal.`);
-  if (open && !net.nat) throw new ContainerError(`The network "${name}" is not a NAT network, so the box would have no internet. Delete it (container network delete ${name}); pibox makes it again.`);
-  return net;
+  return checkMode(net, false);
+}
+
+/** The shared NAT network for `egress: open`. */
+export async function ensureOpenNetwork(): Promise<NetworkInfo> {
+  let net = await inspectNetwork(OPEN_NETWORK);
+  if (!net) {
+    await cli(['network', 'create', OPEN_NETWORK]);
+    net = await inspectNetwork(OPEN_NETWORK);
+  }
+  if (!net) throw new ContainerError(`Could not make the container network "${OPEN_NETWORK}"`);
+  return checkMode(net, true);
+}
+
+export async function deleteNetwork(name: string): Promise<void> {
+  await cli(['network', 'delete', name]).catch(() => undefined);
+}
+
+/** Every container id (running or not). */
+export async function listContainers(): Promise<string[]> {
+  return (await cli(['list', '--all', '--quiet'])).split('\n').map((l) => l.trim()).filter(Boolean);
+}
+
+export async function removeContainer(name: string): Promise<void> {
+  await cli(['delete', '--force', name], 30_000).catch(() => undefined);
 }
 
 export async function imageExists(tag: string): Promise<boolean> {
@@ -89,8 +180,9 @@ export async function containerAddress(name: string, timeoutMs = 30_000): Promis
   const end = Date.now() + timeoutMs;
   for (;;) {
     try {
-      const [c] = JSON.parse(await cli(['inspect', name])) as { networks?: { ipv4Address?: string }[] }[];
-      const addr = c?.networks?.[0]?.ipv4Address?.split('/')[0];
+      // container 0.12+ puts the networks under status; 0.11 at the top
+      const [c] = JSON.parse(await cli(['inspect', name])) as { networks?: { ipv4Address?: string }[]; status?: { networks?: { ipv4Address?: string }[] } }[];
+      const addr = (c?.status?.networks ?? c?.networks)?.[0]?.ipv4Address?.split('/')[0];
       if (addr) return addr;
     } catch {
       // not there yet
@@ -121,7 +213,7 @@ export interface RunSpec {
 
 /**
  * `container run` for a sandbox: root read-only, /tmp in memory, the binds and nothing else of the Mac. No -p:
- * published ports are forwarded by pibox itself.
+ * published ports are forwarded by applebox itself.
  */
 export function runArgs(cfg: Config, spec: RunSpec): string[] {
   const args = ['run', '--rm', '-i', ...(spec.tty ? ['-t'] : []), '--name', spec.name, '--network', spec.network];

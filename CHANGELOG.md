@@ -5,6 +5,31 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+pibox becomes **applebox** (package `agent-applebox`): any coding agent, one network per box, and a gate to Xcode.
+
+### Added
+- Agent adapters: `agent: pi | claude`. Claude Code runs with a Console API key through the proxy
+  (`ANTHROPIC_BASE_URL`, the run token as `ANTHROPIC_API_KEY`), its config dir copied from `~/.claude` without
+  credentials, OAuth state or credential helpers, and managed settings that allow only the custom endpoint.
+- One network per run or box: host-only, its own `/24` from `10.213.0.0/16`, deleted after the run. The proxy listens
+  on port 47100 of the box's own gateway.
+- `applebox firewall [--install|--uninstall]`: a pf anchor that lets box networks reach only the proxy and gate ports.
+- Boxes: `applebox create <repo>`, `boxes`, `run <id>` / `--box <id>`, `push <id>`, `destroy <id> [--discard]`: a
+  worktree on `agent/<id>`, its own network and, with `gate:`, a gate key, a cloned simulator and DerivedData.
+- The gate hook: `gate:` config, `applebox gate setup [--load]` (a loopback sshd as a LaunchAgent), per-box keys
+  restricted to `agent-gate --box <id>`, a relay from the box's gateway, and shims (`xcodebuild`, `xcrun`, `adb`,
+  `gradle-host`, `agent-gate`) in the box. agent-gate itself lives in its own repository.
+- `.git/hooks` mounted read-only, and the git guard (`git_guard: true`): execution-capable `.git/config` keys the box
+  sets are put back after each run.
+- A backend interface (`create`, `run`, `exec`, `destroy`, `setSecrets`), with Apple `container` as its first backend.
+- `doctor` checks the pf anchor, the gate (sshd, agent-gate, `srt`, golden simulator) and stale box networks.
+
+### Changed
+- The command is `applebox`; `pibox` stays as an alias that runs pi. `applebox.yaml`, `~/.applebox`, the Keychain
+  service `applebox`, `$APPLEBOX_TOKEN`, `${APPLEBOX_BASE}`; the old names are still read.
+- Works with `container` 0.12+ JSON (`configuration`, `status.networks`), tested with 1.7.1.
+- The base image includes the OpenSSH client.
+
 ## [0.1.0] - 2026-11-25
 
 First release.

@@ -35,7 +35,7 @@ function piDir(dir: string): string {
 test('models.json goes through the proxy; keys and headers stay on the host', () => {
   const dir = tmp();
   piDir(dir);
-  write(path.join(dir, 'pibox.yaml'), 'pi: ./pi\nllm:\n  openai: { secret: env:MY_OPENAI }\n  omlx: {}\n');
+  write(path.join(dir, 'applebox.yaml'), 'pi: ./pi\nllm:\n  openai: { secret: env:MY_OPENAI }\n  omlx: {}\n');
   const cfg = loadConfig(dir, undefined, cleanEnv({ MY_OPENAI: 'sk-real', OMLX_KEY: 'omlx-real' }));
   const plan = planProviders(cfg, 'http://gw:1');
   assert.deepEqual(plan.warnings, []);
@@ -57,7 +57,7 @@ test('models.json goes through the proxy; keys and headers stay on the host', ()
 test('the agent dir gets skills, extensions and instructions, never credentials or sessions', () => {
   const dir = tmp();
   piDir(dir);
-  write(path.join(dir, 'pibox.yaml'), 'pi: ./pi\n');
+  write(path.join(dir, 'applebox.yaml'), 'pi: ./pi\n');
   const plan = planProviders(loadConfig(dir, undefined, cleanEnv()), 'http://gw:1');
   const out = path.join(tmp(), 'agent');
   writeAgentDir(out, plan);
@@ -81,7 +81,7 @@ test('the host layer: this Mac\'s pi, its API keys from auth.json and the enviro
 
 test('an explicit llm: turns off guessing; unknown providers warn; services become routes', () => {
   const dir = tmp();
-  write(path.join(dir, 'pibox.yaml'), 'llm:\n  mystery: {}\nservices:\n  app: { url: "http://127.0.0.1:3000", secret: env:APP_TOKEN }\n');
+  write(path.join(dir, 'applebox.yaml'), 'llm:\n  mystery: {}\nservices:\n  app: { url: "http://127.0.0.1:3000", secret: env:APP_TOKEN }\n');
   const plan = planProviders(loadConfig(dir, undefined, cleanEnv({ OPENAI_API_KEY: 'sk', APP_TOKEN: 'app-real' })), 'http://gw:1');
   assert.deepEqual(plan.upstreams.map(routePath), ['/svc/app']);
   assert.equal(plan.upstreams[0]!.secret!.value, 'app-real');
@@ -91,7 +91,7 @@ test('an explicit llm: turns off guessing; unknown providers warn; services beco
 
 test('a provider without a key is still routed (a local server)', () => {
   const dir = tmp();
-  write(path.join(dir, 'pibox.yaml'), 'pi: none\nllm:\n  local: { upstream: "http://127.0.0.1:1234/v1" }\n');
+  write(path.join(dir, 'applebox.yaml'), 'pi: none\nllm:\n  local: { upstream: "http://127.0.0.1:1234/v1" }\n');
   const plan = planProviders(loadConfig(dir, undefined, cleanEnv()), 'http://gw:1');
   assert.deepEqual(plan.upstreams.map((u) => [u.id, u.secret]), [['local', null]]);
 });

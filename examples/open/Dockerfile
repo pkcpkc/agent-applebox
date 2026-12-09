@@ -1,6 +1,6 @@
 # Tools that need the network itself, not just HTTP(S): they work only with egress: open.
-ARG PIBOX_BASE
-FROM ${PIBOX_BASE}
+ARG APPLEBOX_BASE
+FROM ${APPLEBOX_BASE}
 
 USER root
 RUN apt-get update \

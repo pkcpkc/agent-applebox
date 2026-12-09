@@ -33,7 +33,7 @@ const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-au
 const plainAddress = (a: string | undefined): string => (a ?? '').replace(/^::ffff:/, '');
 
 export const denialText = (host: string, port: number): string =>
-  `pibox: ${host}:${port} is not on the egress allowlist.\nAllow it on the host with:  pibox allow ${suggestEntry(host, port)}\n`;
+  `applebox: ${host}:${port} is not on the egress allowlist.\nAllow it on the host with:  applebox allow ${suggestEntry(host, port)}\n`;
 
 /** Splits `host:port` / `[v6]:port`. */
 function splitHostPort(s: string, defaultPort: number): { host: string; port: number } | null {
@@ -46,7 +46,7 @@ function splitHostPort(s: string, defaultPort: number): { host: string; port: nu
  * One listener on the host for the container: `/llm/<id>/…` forwards to a provider with the real key in place of the
  * token; CONNECT and absolute-URL requests are egress, served only for allowlisted hosts.
  */
-export class PiboxProxy {
+export class AppleboxProxy {
   readonly server: http.Server;
   private readonly opts: ProxyOptions;
   private readonly upstreams: Map<string, Upstream>;
@@ -107,22 +107,22 @@ export class PiboxProxy {
   private async onRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (!(await this.fromClient(req.socket))) return void req.socket.destroy();
     const raw = req.url ?? '/';
-    if (raw.startsWith('/')) return this.route(req, res, new URL(raw, 'http://pibox'));
+    if (raw.startsWith('/')) return this.route(req, res, new URL(raw, 'http://applebox'));
     let url: URL;
     try {
       url = new URL(raw);
     } catch {
-      return this.text(res, 400, 'pibox: bad request URL\n');
+      return this.text(res, 400, 'applebox: bad request URL\n');
     }
     // A client that sends even the LLM calls through its proxy
     const self = splitHostPort(url.host, 80);
     if (self && self.host === this.opts.host && self.port === this.opts.port) return this.route(req, res, url);
-    if (url.protocol !== 'http:') return this.text(res, 400, 'pibox: only http:// is proxied this way; https goes through CONNECT\n');
+    if (url.protocol !== 'http:') return this.text(res, 400, 'applebox: only http:// is proxied this way; https goes through CONNECT\n');
     const port = Number(url.port || 80);
     const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     if (!isAllowed(this.opts.allow(), host, port)) {
       this.emit({ action: 'deny', method: req.method ?? 'GET', host, port });
-      return this.text(res, 403, denialText(host, port), { 'x-pibox-denied': suggestEntry(host, port) });
+      return this.text(res, 403, denialText(host, port), { 'x-applebox-denied': suggestEntry(host, port) });
     }
     this.emit({ action: 'allow', method: req.method ?? 'GET', host, port });
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !HOP.has(k)));
@@ -132,7 +132,7 @@ export class PiboxProxy {
     });
     up.on('error', (err) => {
       this.emit({ action: 'error', method: req.method ?? 'GET', host, port, detail: err.message });
-      if (!res.headersSent) this.text(res, 502, `pibox: could not reach ${host}:${port}: ${err.message}\n`);
+      if (!res.headersSent) this.text(res, 502, `applebox: could not reach ${host}:${port}: ${err.message}\n`);
       else res.destroy();
     });
     req.pipe(up);
@@ -148,8 +148,8 @@ export class PiboxProxy {
       this.emit({ action: 'deny', method: 'CONNECT', host, port });
       const body = denialText(host, port);
       return void socket.end(
-        `HTTP/1.1 403 Blocked by pibox - allow with: pibox allow ${suggestEntry(host, port)}\r\n` +
-          `Content-Type: text/plain\r\nX-Pibox-Denied: ${suggestEntry(host, port)}\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+        `HTTP/1.1 403 Blocked by applebox - allow with: applebox allow ${suggestEntry(host, port)}\r\n` +
+          `Content-Type: text/plain\r\nX-Applebox-Denied: ${suggestEntry(host, port)}\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
       );
     }
     this.emit({ action: 'allow', method: 'CONNECT', host, port });
@@ -162,7 +162,7 @@ export class PiboxProxy {
     });
     upstream.on('error', (err) => {
       this.emit({ action: 'error', method: 'CONNECT', host, port, detail: err.message });
-      const body = `pibox: could not reach ${host}:${port}: ${err.message}\n`;
+      const body = `applebox: could not reach ${host}:${port}: ${err.message}\n`;
       if (socket.writable) socket.end(`HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
     });
     socket.on('close', () => upstream.destroy());
@@ -173,7 +173,7 @@ export class PiboxProxy {
   private route(req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
     const m = /^\/(llm|svc)\/([^/]+)(\/.*)?$/.exec(url.pathname);
     const up = m ? this.upstreams.get(`/${m[1]}/${decodeURIComponent(m[2]!)}`) : undefined;
-    if (!m || !up) return this.json(res, 404, `pibox: no route ${url.pathname} (known: ${[...this.upstreams.keys()].join(', ') || 'none'})`);
+    if (!m || !up) return this.json(res, 404, `applebox: no route ${url.pathname} (known: ${[...this.upstreams.keys()].join(', ') || 'none'})`);
     const { token } = this.opts;
     const key = up.secret?.value;
     let authorized = false;
@@ -195,7 +195,7 @@ export class PiboxProxy {
       if (key) params.set(k, v.split(token).join(key));
       else params.delete(k);
     }
-    if (!authorized) return this.json(res, 401, 'pibox: this request does not carry the run token');
+    if (!authorized) return this.json(res, 401, 'applebox: this request does not carry the run token');
     Object.assign(headers, up.headers);
     const query = params.toString();
     const target = new URL(up.url.replace(/\/+$/, '') + (m[3] ?? '') + (query ? `?${query}` : ''));
@@ -206,7 +206,7 @@ export class PiboxProxy {
       pres.pipe(res);
     });
     preq.on('error', (err) => {
-      if (!res.headersSent) this.json(res, 502, `pibox: could not reach ${up.provider} at ${target.origin}: ${err.message}`);
+      if (!res.headersSent) this.json(res, 502, `applebox: could not reach ${up.provider} at ${target.origin}: ${err.message}`);
       else res.destroy();
     });
     res.on('close', () => {
@@ -223,7 +223,7 @@ export class PiboxProxy {
   /** Errors the model clients show: the OpenAI/Anthropic shape `{ error: { message } }`. */
   private json(res: http.ServerResponse, status: number, message: string): void {
     res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: { type: 'pibox', message } }));
+    res.end(JSON.stringify({ error: { type: 'applebox', message } }));
   }
 }
 
@@ -232,11 +232,14 @@ function stripHop(h: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
   return Object.fromEntries(Object.entries(h).filter(([k]) => !HOP.has(k)));
 }
 
-/** Forwards a host port to the container (Apple's `-p` does not carry connections on this setup). */
-export function forwardPort(hostAddress: string, hostPort: number, target: () => string | null, targetPort: number): Promise<net.Server> {
+/**
+ * Forwards a port to a target: a host port to the container (Apple's `-p` does not carry connections on this setup),
+ * or the box's gateway to the gate's sshd. `from` limits who may connect (the gate relay serves its box only).
+ */
+export function forwardPort(hostAddress: string, hostPort: number, target: () => string | null, targetPort: number, from?: (remote: string) => boolean): Promise<net.Server> {
   const server = net.createServer((client) => {
     const host = target();
-    if (!host) return void client.destroy();
+    if (!host || (from && !from(plainAddress(client.remoteAddress)))) return void client.destroy();
     const upstream = net.connect(targetPort, host);
     client.pipe(upstream).pipe(client);
     const done = () => {

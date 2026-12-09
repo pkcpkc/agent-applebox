@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { afterAll as after, beforeAll as before, test } from 'vitest';
-import { PiboxProxy, type EgressEvent } from '../src/proxy.ts';
+import { AppleboxProxy, type EgressEvent } from '../src/proxy.ts';
 
 const TOKEN = 'tok-' + 'x'.repeat(20);
 let upstream: http.Server;
 let target: http.Server;
-let proxy: PiboxProxy;
+let proxy: AppleboxProxy;
 let proxyPort: number;
 let targetPort: number;
 let allow: string[] = [];
@@ -31,7 +31,7 @@ before(async () => {
   target = http.createServer((_req, res) => res.end('target-ok'));
   const upPort = await listen(upstream);
   targetPort = await listen(target);
-  proxy = new PiboxProxy({
+  proxy = new AppleboxProxy({
     host: '127.0.0.1',
     port: 0,
     token: TOKEN,
@@ -105,8 +105,8 @@ function connect(hostPort: string): Promise<{ head: string; socket: net.Socket }
 test('egress: CONNECT is denied readably, allowed after the list changes', async () => {
   allow = [];
   const denied = await connect(`127.0.0.1:${targetPort}`);
-  assert.match(denied.head, /^HTTP\/1\.1 403 Blocked by pibox - allow with: pibox allow 127\.0\.0\.1:\d+/);
-  assert.match(denied.head, /pibox allow 127\.0\.0\.1:/);
+  assert.match(denied.head, /^HTTP\/1\.1 403 Blocked by applebox - allow with: applebox allow 127\.0\.0\.1:\d+/);
+  assert.match(denied.head, /applebox allow 127\.0\.0\.1:/);
   denied.socket.destroy();
   assert.equal(events.at(-1)!.action, 'deny');
 
@@ -135,13 +135,13 @@ test('egress: plain http through the proxy', async () => {
     });
   const denied = await get(`http://127.0.0.1:${targetPort}/`);
   assert.equal(denied.status, 403);
-  assert.match(denied.body, /not on the egress allowlist[\s\S]*pibox allow 127\.0\.0\.1:/);
+  assert.match(denied.body, /not on the egress allowlist[\s\S]*applebox allow 127\.0\.0\.1:/);
   allow = [`127.0.0.1:${targetPort}`];
   assert.deepEqual(await get(`http://127.0.0.1:${targetPort}/`), { status: 200, body: 'target-ok' });
 });
 
 test('only the container address is served', async () => {
-  const other = new PiboxProxy({ host: '127.0.0.1', port: 0, token: TOKEN, upstreams: [], allow: () => ['*'], client: Promise.resolve('10.9.9.9') });
+  const other = new AppleboxProxy({ host: '127.0.0.1', port: 0, token: TOKEN, upstreams: [], allow: () => ['*'], client: Promise.resolve('10.9.9.9') });
   await other.listen();
   const port = (other.server.address() as net.AddressInfo).port;
   await assert.rejects(fetch(`http://127.0.0.1:${port}/llm/x/y`));
@@ -149,7 +149,7 @@ test('only the container address is served', async () => {
 });
 
 test('service route: /svc/<name> swaps a custom header token too', async () => {
-  const svc = new PiboxProxy({
+  const svc = new AppleboxProxy({
     host: '127.0.0.1',
     port: 0,
     token: TOKEN,

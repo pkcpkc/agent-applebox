@@ -1,6 +1,6 @@
 # Tools for reviewing a project read-only: linters and inspectors, nothing that needs to write to it.
-ARG PIBOX_BASE
-FROM ${PIBOX_BASE}
+ARG APPLEBOX_BASE
+FROM ${APPLEBOX_BASE}
 
 USER root
 RUN apt-get update \

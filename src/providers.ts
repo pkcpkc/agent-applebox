@@ -27,8 +27,8 @@ export const BUILTIN: Record<string, { baseUrl: string; env?: string }> = {
   xiaomi: { baseUrl: 'https://api.xiaomimimo.com/v1', env: 'XIAOMI_API_KEY' },
 };
 
-/** The env var the container's models.json reads its per-run token from. */
-export const TOKEN_ENV = 'PIBOX_TOKEN';
+/** The env var with the per-run token (pi's models.json reads it; services and scripts can use it too). */
+export const TOKEN_ENV = 'APPLEBOX_TOKEN';
 
 /** One route the proxy serves at /<kind>/<id>/: an LLM provider or a service on the Mac. */
 export interface Upstream {
@@ -118,11 +118,14 @@ export function planProviders(cfg: Config, proxyBase: string, env: NodeJS.Proces
     }
     out[id] = JSON.parse(JSON.stringify(entry)) as Json;
   }
-  if (!upstreams.length) warnings.push('no LLM provider: set an API key (e.g. OPENAI_API_KEY, or pibox secret set openai) or add llm: to pibox.yaml');
-  for (const s of cfg.services) {
-    upstreams.push({ kind: 'svc', id: s.name, provider: s.name, url: s.url, secret: s.secret ? resolveRef(s.secret, env) : null, headers: {} });
-  }
+  if (!upstreams.length) warnings.push('no LLM provider: set an API key (e.g. OPENAI_API_KEY, or applebox secret set openai) or add llm: to applebox.yaml');
+  upstreams.push(...serviceUpstreams(cfg, env));
   return { upstreams, models: { providers: out }, settings, sourceDirs: cfg.pi.map((l) => l.dir), warnings };
+}
+
+/** The config's services, each a /svc/<name> route with its key resolved on the host. */
+export function serviceUpstreams(cfg: Config, env: NodeJS.ProcessEnv = cfg.vars): Upstream[] {
+  return cfg.services.map((s) => ({ kind: 'svc', id: s.name, provider: s.name, url: s.url, secret: s.secret ? resolveRef(s.secret, env) : null, headers: {} }));
 }
 
 function findSecret(id: string, ref: string | undefined, src: Json, hostAuth: Record<string, Json>, env: NodeJS.ProcessEnv): Secret | null {

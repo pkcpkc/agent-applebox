@@ -9,7 +9,7 @@ export const egressLogPath = (stateDir: string): string => path.join(stateDir, '
 export type LiveMode = 'notify' | 'stderr' | 'off';
 
 /**
- * Makes blocked requests readable: each goes to ~/.pibox/<name>/egress.log, is reported once per host while the run
+ * Makes blocked requests readable: each goes to ~/.applebox/<name>/egress.log, is reported once per host while the run
  * goes on (a macOS notification under pi's full-screen TUI, a stderr line otherwise), and the run ends with a summary.
  */
 export class DenialReporter {
@@ -30,8 +30,8 @@ export class DenialReporter {
     const n = (this.denied.get(entry) ?? 0) + 1;
     this.denied.set(entry, n);
     if (n > 1) return;
-    const message = `Blocked ${e.host}:${e.port}. Allow it: pibox allow ${entry}`;
-    if (this.live === 'stderr') process.stderr.write(`\x1b[33mpibox:\x1b[0m ${message}\n`);
+    const message = `Blocked ${e.host}:${e.port}. Allow it: applebox allow ${entry}`;
+    if (this.live === 'stderr') process.stderr.write(`\x1b[33mapplebox:\x1b[0m ${message}\n`);
     else if (this.live === 'notify') notify(message);
   };
 
@@ -40,13 +40,13 @@ export class DenialReporter {
     const open = [...this.denied].filter(([entry]) => !isAllowedNow(entry)).sort((a, b) => b[1] - a[1]);
     if (open.length === 0) return '';
     const rows = open.map(([entry, n]) => `  ${entry}${n > 1 ? `  (${n}×)` : ''}`);
-    return `pibox: blocked ${open.length} destination${open.length > 1 ? 's' : ''}:\n${rows.join('\n')}\n` +
-      `Allow ${open.length > 1 ? 'them' : 'it'} (applies at once, even in a running sandbox):\n  pibox allow ${open.map(([e]) => e).join(' ')}\n`;
+    return `applebox: blocked ${open.length} destination${open.length > 1 ? 's' : ''}:\n${rows.join('\n')}\n` +
+      `Allow ${open.length > 1 ? 'them' : 'it'} (applies at once, even in a running sandbox):\n  applebox allow ${open.map(([e]) => e).join(' ')}\n`;
   }
 }
 
 function notify(message: string): void {
-  const child = spawn('osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "pibox"', '-e', 'end run', message], { stdio: 'ignore', detached: true });
+  const child = spawn('osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "applebox"', '-e', 'end run', message], { stdio: 'ignore', detached: true });
   child.on('error', () => undefined);
   child.unref();
 }

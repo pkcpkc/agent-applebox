@@ -1,11 +1,11 @@
 # Open egress: no limit
 
-`egress: open` puts the box on a normal NAT network (`pibox-open`) with DNS, instead of the host-only network behind
+`egress: open` puts the box on a normal NAT network (`applebox-open`) with DNS, instead of the host-only network behind
 the allowlisting proxy.
 
 ```sh
 cd examples/open
-pibox shell -- bash -c 'dig +short example.com; nc -zv example.com 443; ssh -V'
+applebox shell -- bash -c 'dig +short example.com; nc -zv example.com 443; ssh -V'
 ```
 
 Its [Dockerfile](Dockerfile) adds ssh, dig and netcat: tools that need the network itself, which the allowlist
@@ -20,5 +20,5 @@ proxy doesn't carry.
 | LLM and service keys stay on the Mac | yes | yes | yes |
 
 Use `allow: ["*"]` when you want the web without limits but with logs, and without your LAN. Use `egress: open` when
-the tools need the network itself. `pibox allow` refuses to change an open config, because that would quietly turn
+the tools need the network itself. `applebox allow` refuses to change an open config, because that would quietly turn
 the limits back on.

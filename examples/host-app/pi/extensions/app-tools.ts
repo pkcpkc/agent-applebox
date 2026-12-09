@@ -1,5 +1,5 @@
 /**
- * The app's tools for pi. They call the app's API at APP_URL with APP_TOKEN: in pibox both are set by the `app`
+ * The app's tools for pi. They call the app's API at APP_URL with APP_TOKEN: in applebox both are set by the `app`
  * service (the proxy's URL and the run token, which the proxy swaps for the app's real token).
  */
 import { Type } from 'typebox';

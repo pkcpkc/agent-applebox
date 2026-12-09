@@ -4,8 +4,18 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 
-export const CONFIG_FILE = 'pibox.yaml';
+/** The config file `applebox init` writes; `pibox.yaml` (the old name) is still read. */
+export const CONFIG_FILE = 'applebox.yaml';
+export const CONFIG_FILES = [CONFIG_FILE, 'pibox.yaml'] as const;
 export const DEFAULT_PI_VERSION = '1.6.0';
+export const DEFAULT_CLAUDE_VERSION = '2.1.337';
+export const AGENTS = ['pi', 'claude'] as const;
+export type AgentName = (typeof AGENTS)[number];
+
+/** What a gate shim is called in the box. */
+export const GATE_SHIMS = ['xcodebuild', 'xcrun', 'adb', 'gradle-host'] as const;
+export type GateShim = (typeof GATE_SHIMS)[number];
+export const DEFAULT_GATE_COMMAND = '/usr/local/libexec/agent-gate';
 
 const mount = z
   .object({
@@ -30,7 +40,7 @@ const service = z
   .object({
     url: z.string().url(),
     secret: z.string().optional(),
-    /** Container variables pibox sets: the service's URL as the box reaches it, and the run token to use as its key. */
+    /** Container variables applebox sets: the service's URL as the box reaches it, and the run token to use as its key. */
     export: z.object({ url: z.string().optional(), token: z.string().optional() }).strict().optional(),
   })
   .strict();
@@ -41,12 +51,32 @@ const port = z.string().regex(PORT_RE, 'expected [hostAddress:]hostPort:containe
 
 const where = z.union([z.literal('mirror'), z.string().startsWith('/')]);
 
-/** One pibox.yaml or defaults.yaml: everything optional, nothing defaulted (that happens once all are merged). */
+/** The SSH gate to the Mac's Xcode, simulator and emulator (agent-gate), for boxes made with `applebox create`. */
+const gate = z
+  .object({
+    /** The port the box reaches the gate on, at its network's gateway (pf allows it). */
+    port: z.coerce.number().int().min(1).max(65535).optional(),
+    /** The dedicated sshd on the Mac: `[address:]port`, default 127.0.0.1:2222. */
+    sshd: z.string().regex(/^(?:\d{1,3}(?:\.\d{1,3}){3}:)?\d{1,5}$/, 'expected [address:]port').optional(),
+    /** The program each box key may run (agent-gate); it gets `--box <id>`. */
+    command: z.string().startsWith('/', 'command must be an absolute path').optional(),
+    shims: z.array(z.enum(GATE_SHIMS)).optional(),
+    /** A golden simulator, cloned per box. */
+    simulator: z.object({ clone: z.string().min(1) }).strict().optional(),
+  })
+  .strict();
+
+/** One applebox.yaml or defaults.yaml: everything optional, nothing defaulted (that happens once all are merged). */
 const fragment = z
   .object({
     extends: z.array(z.string()).optional(),
     name: z.string().regex(/^[a-z0-9][a-z0-9_.-]*$/, 'lowercase letters, digits, _ . - only').optional(),
+    /** The coding agent in the box: pi (the default) or claude (Claude Code). */
+    agent: z.enum(AGENTS).optional(),
     pi_version: z.string().optional(),
+    claude_version: z.string().optional(),
+    /** Claude Code config dirs, layered like pi's: `host` (this Mac's ~/.claude, never its credentials), a path, or `none`. */
+    claude: z.union([z.string(), z.array(z.string())]).optional(),
     dockerfile: z.string().optional(),
     /** pi agent dirs, layered in order: `host` (this Mac's pi, or the launcher's), a path, or `none`. */
     pi: z.union([z.string(), z.array(z.string())]).optional(),
@@ -56,7 +86,7 @@ const fragment = z
     /** A folder pi writes its results to (read-write), listed at the end of the run. */
     outputs: z.union([z.literal(false), z.string(), z.object({ path: z.string(), at: where.optional() }).strict()]).optional(),
     mounts: z.array(mount).optional(),
-    /** project: next to this Mac's pi sessions for the folder; isolated: ~/.pibox/<name>; ephemeral; or a path. */
+    /** project: next to this Mac's pi sessions for the folder; isolated: ~/.applebox/<name>; ephemeral; or a path. */
     sessions: z.string().optional(),
     llm: z.record(z.string(), llmProvider).optional(),
     services: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), service).optional(),
@@ -68,6 +98,9 @@ const fragment = z
     pass_env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*\*?$/)).optional(),
     resources: z.object({ memory: z.string().optional(), cpus: z.coerce.number().int().positive().optional() }).strict().optional(),
     notice: z.boolean().optional(),
+    gate: gate.optional(),
+    /** Reverts execution-capable keys (core.hooksPath, core.fsmonitor, filter drivers…) the box wrote into .git/config. */
+    git_guard: z.boolean().optional(),
   })
   .strict();
 
@@ -96,10 +129,21 @@ export interface Service {
   export: { url?: string; token?: string };
 }
 
+export interface GateConfig {
+  port: number;
+  sshdHost: string;
+  sshdPort: number;
+  command: string;
+  shims: GateShim[];
+  simulator: { clone: string } | null;
+}
+
 export interface Config {
   name: string;
+  agent: AgentName;
   piVersion: string;
-  /** The project's pibox.yaml, or where `pibox allow` creates one. */
+  claudeVersion: string;
+  /** The project's applebox.yaml (or pibox.yaml), or where `applebox allow` creates one. */
   configPath: string;
   configExists: boolean;
   /** Every file merged, in order (defaults, extends, the project file). */
@@ -107,6 +151,8 @@ export interface Config {
   baseDir: string;
   dockerfile: string | null;
   pi: PiLayer[];
+  /** Claude Code config dirs, layered (host = this Mac's ~/.claude). */
+  claude: string[];
   workdir: Bind | null;
   outputs: Bind | null;
   mounts: Bind[];
@@ -122,26 +168,41 @@ export interface Config {
   memory: string;
   cpus: number;
   notice: boolean;
+  gate: GateConfig | null;
+  gitGuard: boolean;
   /** The environment ${VAR} and env: secrets read: the launcher's. */
   vars: NodeJS.ProcessEnv;
-  /** ~/.pibox/<name>: images' Dockerfiles, per-run agent dirs, sessions, egress log. */
+  /** ~/.applebox/<name>: images' Dockerfiles, per-run agent dirs, sessions, egress log. */
   stateDir: string;
   /** How it was loaded, to load it again (the allowlist is re-read while a run goes on). */
   origin: { cwd: string; explicit?: string; env: NodeJS.ProcessEnv };
 }
 
-export const piboxHome = (env: NodeJS.ProcessEnv = process.env): string => env.PIBOX_HOME ?? path.join(os.homedir(), '.pibox');
+/**
+ * applebox's state folder: $APPLEBOX_HOME, else $PIBOX_HOME, else ~/.applebox (or ~/.pibox, when only that one exists:
+ * a Mac that ran pibox keeps its defaults, sessions and egress log).
+ */
+export function appleboxHome(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.APPLEBOX_HOME) return env.APPLEBOX_HOME;
+  if (env.PIBOX_HOME) return env.PIBOX_HOME;
+  const home = env.HOME || os.homedir();
+  const next = path.join(home, '.applebox');
+  const old = path.join(home, '.pibox');
+  return !fs.existsSync(next) && fs.existsSync(old) ? old : next;
+}
 
 export function expandHome(p: string): string {
   return p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
 }
 
-/** The nearest pibox.yaml from `start` upwards. */
+/** The nearest applebox.yaml (or pibox.yaml) from `start` upwards. */
 export function findConfig(start: string): string | null {
   let dir = path.resolve(start);
   for (;;) {
-    const candidate = path.join(dir, CONFIG_FILE);
-    if (fs.existsSync(candidate)) return candidate;
+    for (const f of CONFIG_FILES) {
+      const candidate = path.join(dir, f);
+      if (fs.existsSync(candidate)) return candidate;
+    }
     const parent = path.dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -149,7 +210,7 @@ export function findConfig(start: string): string | null {
 }
 
 export const sanitizeName = (s: string): string =>
-  s.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 48) || 'pibox';
+  s.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 48) || 'applebox';
 
 export class ConfigError extends Error {}
 
@@ -209,6 +270,7 @@ function absolutize(f: Fragment, base: string): Fragment {
   const out: Fragment = { ...f };
   if (f.dockerfile) out.dockerfile = r(f.dockerfile);
   if (f.pi !== undefined) out.pi = (Array.isArray(f.pi) ? f.pi : [f.pi]).map((p) => (p === 'host' || p === 'none' ? p : r(p)));
+  if (f.claude !== undefined) out.claude = (Array.isArray(f.claude) ? f.claude : [f.claude]).map((p) => (p === 'host' || p === 'none' ? p : r(p)));
   if (typeof f.workdir === 'string') out.workdir = { path: r(f.workdir) };
   else if (f.workdir && typeof f.workdir === 'object' && f.workdir.path) out.workdir = { ...f.workdir, path: r(f.workdir.path) };
   if (typeof f.outputs === 'string') out.outputs = { path: r(f.outputs) };
@@ -218,12 +280,12 @@ function absolutize(f: Fragment, base: string): Fragment {
   return out;
 }
 
-/** Later wins; lists add up (allow, mounts, ports, pass_env), except `pi`, which a later file replaces. */
+/** Later wins; lists add up (allow, mounts, ports, pass_env), except `pi` and `claude`, which a later file replaces. */
 function merge(a: Fragment, b: Fragment): Fragment {
   const out: Record<string, unknown> = { ...a };
   for (const [k, v] of Object.entries(b)) {
     const prev = out[k];
-    if (k === 'pi' || k === 'extends') out[k] = v;
+    if (k === 'pi' || k === 'claude' || k === 'extends') out[k] = v;
     else if (Array.isArray(prev) && Array.isArray(v)) out[k] = [...new Set([...prev, ...v].map((x) => JSON.stringify(x)))].map((x) => JSON.parse(x));
     else if (prev && v && typeof prev === 'object' && typeof v === 'object' && !Array.isArray(v)) out[k] = merge(prev as Fragment, v as Fragment);
     else out[k] = v;
@@ -252,9 +314,14 @@ function loadChain(file: string, vars: NodeJS.ProcessEnv, seen: Set<string>, sou
 export const hostAgentDir = (env: NodeJS.ProcessEnv = process.env): string =>
   path.resolve(expandHome(env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), '.pi', 'agent')));
 
+/** This Mac's Claude Code config dir. */
+export const hostClaudeDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  path.resolve(expandHome(env.CLAUDE_CONFIG_DIR ?? path.join(env.HOME || os.homedir(), '.claude')));
+
 /**
- * The config for a run in `cwd`: ~/.pibox/defaults.yaml, then the nearest pibox.yaml (or `explicit`), each with what
- * it extends. With neither: this folder, read-write at its own path, this Mac's pi without its keys, no egress.
+ * The config for a run in `cwd`: ~/.applebox/defaults.yaml, then the nearest applebox.yaml (or `explicit`), each with
+ * what it extends. With neither: this folder, read-write at its own path, this Mac's pi without its keys, no egress.
+ * $APPLEBOX_AGENT (the `pibox` command sets it to pi) wins over `agent:`.
  */
 export function loadConfig(cwd: string, explicit?: string, env: NodeJS.ProcessEnv = process.env): Config {
   const found = explicit ? path.resolve(cwd, explicit) : findConfig(cwd);
@@ -265,7 +332,7 @@ export function loadConfig(cwd: string, explicit?: string, env: NodeJS.ProcessEn
   const sources: string[] = [];
   const seen = new Set<string>();
   let f: Fragment = {};
-  const defaults = path.join(piboxHome(env), 'defaults.yaml');
+  const defaults = path.join(appleboxHome(env), 'defaults.yaml');
   if (fs.existsSync(defaults)) f = merge(f, loadChain(defaults, vars, seen, sources));
   if (found) f = merge(f, loadChain(configPath, vars, seen, sources));
 
@@ -295,6 +362,27 @@ export function loadConfig(cwd: string, explicit?: string, env: NodeJS.ProcessEn
     ? []
     : piList.map((p) => (p === 'host' ? { kind: 'host', dir: hostAgentDir(vars) } : { kind: 'dir', dir: mustExist('pi', p, 'dir') }));
 
+  const claudeList = f.claude === undefined ? ['host'] : (f.claude as string[]);
+  const claude = claudeList.includes('none') ? [] : claudeList.map((p) => (p === 'host' ? hostClaudeDir(vars) : mustExist('claude', p, 'dir')));
+
+  const agentEnv = env.APPLEBOX_AGENT;
+  if (agentEnv !== undefined && !(AGENTS as readonly string[]).includes(agentEnv)) throw new ConfigError(`APPLEBOX_AGENT=${agentEnv}: use ${AGENTS.join(' or ')}`);
+  const agent = (agentEnv as AgentName | undefined) ?? f.agent ?? 'pi';
+
+  let gateCfg: GateConfig | null = null;
+  if (f.gate) {
+    const sshd = f.gate.sshd ?? '2222';
+    const [h, p] = sshd.includes(':') ? sshd.split(':') : ['127.0.0.1', sshd];
+    gateCfg = {
+      port: f.gate.port ?? 2222,
+      sshdHost: h!,
+      sshdPort: Number(p),
+      command: f.gate.command ?? DEFAULT_GATE_COMMAND,
+      shims: f.gate.shims ?? [...GATE_SHIMS],
+      simulator: f.gate.simulator ?? null,
+    };
+  }
+
   const s = f.sessions ?? 'project';
   const sessions: Sessions = s === 'project' || s === 'isolated' || s === 'ephemeral' ? { kind: s } : { kind: 'path', host: s };
 
@@ -304,13 +392,16 @@ export function loadConfig(cwd: string, explicit?: string, env: NodeJS.ProcessEn
 
   return {
     name,
+    agent,
     piVersion: f.pi_version ?? DEFAULT_PI_VERSION,
+    claudeVersion: f.claude_version ?? DEFAULT_CLAUDE_VERSION,
     configPath,
     configExists: !!found,
     sources,
     baseDir,
     dockerfile: f.dockerfile ? mustExist('dockerfile', f.dockerfile, 'file') : null,
     pi,
+    claude,
     workdir,
     outputs,
     mounts: (f.mounts ?? []).map((m, i) => {
@@ -331,8 +422,10 @@ export function loadConfig(cwd: string, explicit?: string, env: NodeJS.ProcessEn
     memory: f.resources?.memory ?? '4g',
     cpus: f.resources?.cpus ?? 4,
     notice: f.notice ?? true,
+    gate: gateCfg,
+    gitGuard: f.git_guard ?? true,
     vars,
-    stateDir: path.join(piboxHome(env), name),
+    stateDir: path.join(appleboxHome(env), name),
     origin: { cwd, ...(explicit ? { explicit } : {}), env },
   };
 }
