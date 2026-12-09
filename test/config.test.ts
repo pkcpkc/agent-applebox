@@ -6,7 +6,7 @@ import { test } from 'vitest';
 import { appleboxHome, ConfigError, expandHome, findConfig, hostAgentDir, interpolate, loadConfig, parseConfig, readAllowlist, sanitizeName } from '../src/config.ts';
 import { cleanEnv, tmp, write } from './helpers.ts';
 
-test('defaults first: no pibox.yaml at all', () => {
+test('defaults first: no applebox.yaml at all', () => {
   const dir = tmp();
   const env = cleanEnv();
   const cfg = loadConfig(dir, undefined, env);
@@ -20,7 +20,7 @@ test('defaults first: no pibox.yaml at all', () => {
   assert.equal(cfg.stateDir, path.join(env.APPLEBOX_HOME!, cfg.name));
 });
 
-test('the nearest pibox.yaml counts, and its paths resolve from its folder', () => {
+test('the nearest applebox.yaml counts, and its paths resolve from its folder', () => {
   const dir = tmp();
   fs.mkdirSync(path.join(dir, 'agent'));
   fs.mkdirSync(path.join(dir, 'sub', 'deeper'), { recursive: true });
@@ -144,26 +144,20 @@ test('resources from ${VAR}: cpus may come as a string', () => {
   assert.throws(() => loadConfig(dir, undefined, cleanEnv()), /cpus/);
 });
 
-test('pibox.yaml is still read; applebox.yaml wins when both are there', () => {
+test('only applebox.yaml is a config: pibox.yaml is not read', () => {
   const dir = tmp();
   write(path.join(dir, 'pibox.yaml'), 'name: old\n');
-  assert.equal(loadConfig(dir, undefined, cleanEnv()).name, 'old');
-  write(path.join(dir, 'applebox.yaml'), 'name: new\n');
-  assert.equal(loadConfig(dir, undefined, cleanEnv()).name, 'new');
+  assert.equal(loadConfig(dir, undefined, cleanEnv()).configExists, false);
 });
 
-test('the state folder: APPLEBOX_HOME, PIBOX_HOME, then ~/.applebox, or ~/.pibox when only that one exists', () => {
+test('the state folder: APPLEBOX_HOME, then ~/.applebox', () => {
   const home = tmp();
-  assert.equal(appleboxHome({ APPLEBOX_HOME: '/a', PIBOX_HOME: '/p' }), '/a');
-  assert.equal(appleboxHome({ PIBOX_HOME: '/p' }), '/p');
-  assert.equal(appleboxHome({ HOME: home }), path.join(home, '.applebox'));
   fs.mkdirSync(path.join(home, '.pibox'));
-  assert.equal(appleboxHome({ HOME: home }), path.join(home, '.pibox'));
-  fs.mkdirSync(path.join(home, '.applebox'));
-  assert.equal(appleboxHome({ HOME: home }), path.join(home, '.applebox'));
+  assert.equal(appleboxHome({ APPLEBOX_HOME: '/a', PIBOX_HOME: '/p' }), '/a');
+  assert.equal(appleboxHome({ HOME: home, PIBOX_HOME: '/p' }), path.join(home, '.applebox'));
 });
 
-test('agent: pi by default, claude when set, APPLEBOX_AGENT wins (the pibox command sets pi)', () => {
+test('agent: pi by default, claude, codex or opencode when set, APPLEBOX_AGENT wins (the shims set it)', () => {
   const dir = tmp();
   assert.equal(loadConfig(dir, undefined, cleanEnv()).agent, 'pi');
   write(path.join(dir, 'applebox.yaml'), 'agent: claude\nclaude: [host, ./c]\n');
@@ -173,9 +167,15 @@ test('agent: pi by default, claude when set, APPLEBOX_AGENT wins (the pibox comm
   assert.equal(cfg.agent, 'claude');
   assert.deepEqual(cfg.claude, [env.CLAUDE_CONFIG_DIR, path.join(dir, 'c')]);
   assert.equal(loadConfig(dir, undefined, { ...env, APPLEBOX_AGENT: 'pi' }).agent, 'pi');
-  assert.throws(() => loadConfig(dir, undefined, { ...env, APPLEBOX_AGENT: 'codex' }), /APPLEBOX_AGENT=codex/);
-  write(path.join(dir, 'applebox.yaml'), 'agent: codex\n');
+  assert.equal(loadConfig(dir, undefined, { ...env, APPLEBOX_AGENT: 'codex' }).agent, 'codex');
+  assert.throws(() => loadConfig(dir, undefined, { ...env, APPLEBOX_AGENT: 'aider' }), /APPLEBOX_AGENT=aider/);
+  write(path.join(dir, 'applebox.yaml'), 'agent: aider\n');
   assert.throws(() => loadConfig(dir, undefined, env), /agent/);
+  write(path.join(dir, 'applebox.yaml'), 'agent: opencode\ncodex: ./c\nopencode: none\ncodex_version: 0.1.0\n');
+  const oc = loadConfig(dir, undefined, env);
+  assert.deepEqual([oc.agent, oc.codex, oc.opencode, oc.codexVersion], ['opencode', [path.join(dir, 'c')], [], '0.1.0']);
+  assert.deepEqual(loadConfig(tmp(), undefined, env).codex, [env.CODEX_HOME]);
+  assert.deepEqual(loadConfig(tmp(), undefined, env).opencode, [path.join(env.XDG_CONFIG_HOME!, 'opencode')]);
 });
 
 test('gate: defaults, sshd address, and what is refused', () => {

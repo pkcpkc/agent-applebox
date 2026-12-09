@@ -26,7 +26,10 @@ sequenceDiagram
 
 - **Agent:** an adapter (`src/agents.ts`) gives each agent its install lines, command, environment, sessions and
   config dir. pi gets `models.json` pointed at the proxy; Claude Code gets `ANTHROPIC_BASE_URL`, the token as
-  `ANTHROPIC_API_KEY`, and managed settings that allow only the custom endpoint.
+  `ANTHROPIC_API_KEY`, and managed settings that allow only the custom endpoint. Codex gets a `config.toml` whose only
+  model providers are the proxy routes (the token read from `$APPLEBOX_TOKEN`), with update checks, analytics and OTel
+  off and its own sandbox off (the box is the sandbox). opencode gets an `opencode.json` whose providers point at the
+  proxy with `{env:APPLEBOX_TOKEN}` as the key, updates and sharing off, its XDG dirs in the agent dir.
 - **Image:** applebox generates a base stage (node, the agent, git, rg, fd, curl, ssh, the entry script) in front of your
   Dockerfile; `FROM ${APPLEBOX_BASE}` refers to it. The tag hashes the Dockerfile, the agent and its version, and the files it
   COPYs. The combined file is in `~/.applebox/<name>/Dockerfile`.
@@ -47,7 +50,7 @@ handed it, and never get your keys.
 |---|---|
 | Keys | Never in the box. The proxy swaps the run token for the real key, only on that key's own route. |
 | Mac files | Only what's mounted is visible. The root filesystem is read-only; `/tmp` is in memory. |
-| Agent credentials | pi's `auth.json`, keys in `models.json`, `mcp.json` and other sessions; Claude Code's `.credentials.json`, `.claude.json`, `apiKeyHelper` and key variables in `settings.json`: never copied. |
+| Agent credentials | pi's `auth.json`, keys in `models.json`, `mcp.json` and other sessions; Claude Code's `.credentials.json`, `.claude.json`, `apiKeyHelper` and key variables in `settings.json`; Codex's `auth.json`, history, sessions, other model providers, `notify` and bearer tokens; opencode's data dir (`auth.json`), its own providers and keys in MCP environments: never copied. |
 | Other boxes | One network and one `/24` per box; the proxy serves only its own box's address; the pf anchor drops box-to-box traffic. |
 | Git on the Mac | `.git/hooks` read-only; execution-capable `.git/config` keys the box set are put back after each run; host-side git runs without hooks and fsmonitor. |
 | The Mac's shell | No shell route at all. With the gate, a box key can only run `agent-gate --box <id>` (`restrict`, no TTY, no forwarding). |

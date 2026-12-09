@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
-import { adapterFor, claude, claudeProjectFolder, sanitizeClaudeSettings, tokenVariables } from '../src/agents.ts';
+import { parse as parseToml } from 'smol-toml';
+import { adapterFor, claude, claudeProjectFolder, codex, opencode, sanitizeClaudeSettings, stripJsonc, tokenVariables } from '../src/agents.ts';
+import { agentImage } from '../src/image.ts';
 import { loadConfig } from '../src/config.ts';
 import { makePlan, TOKEN_VALUE } from '../src/session.ts';
 import { cleanEnv, tmp, write } from './helpers.ts';
@@ -101,4 +103,155 @@ test('claude: none copies nothing of the Mac; sessions: ephemeral binds none', (
 test('sanitizeClaudeSettings and the project folder name', () => {
   assert.deepEqual(sanitizeClaudeSettings({ awsCredentialExport: 'x', otelHeadersHelper: 'y', theme: 'dark' }), { theme: 'dark' });
   assert.equal(claudeProjectFolder('/Users/a/my.app'), '-Users-a-my-app');
+});
+
+function codexHost(env: NodeJS.ProcessEnv): string {
+  const dir = env.CODEX_HOME!;
+  write(path.join(dir, 'AGENTS.md'), 'Use pnpm.\n');
+  write(path.join(dir, 'prompts', 'review.md'), '# review');
+  write(path.join(dir, 'auth.json'), '{"OPENAI_API_KEY":"sk-codex-secret"}');
+  write(path.join(dir, 'history.jsonl'), '{"text":"private history"}');
+  write(path.join(dir, 'sessions', '2026', '12', '01', 'rollout-x.jsonl'), '{}');
+  write(
+    path.join(dir, 'config.toml'),
+    [
+      'model = "gpt-6"',
+      'model_provider = "azure"',
+      'approval_policy = "on-request"',
+      'notify = ["/Users/me/bin/notify.sh"]',
+      'experimental_bearer_token = "sk-literal"',
+      'openai_base_url = "https://elsewhere"',
+      '[model_providers.azure]',
+      'base_url = "https://azure.example"',
+      'env_key = "AZURE_KEY"',
+      '[projects."/Users/me/secret-project"]',
+      'trust_level = "trusted"',
+      '[mcp_servers.docs]',
+      'command = "npx"',
+      'args = ["docs-mcp"]',
+      'bearer_token = "sk-mcp"',
+      'env = { DOCS_API_KEY = "sk-docs", DOCS_REGION = "eu" }',
+      '[profiles.fast]',
+      'model = "gpt-6-mini"',
+      'model_provider = "azure"',
+    ].join('\n'),
+  );
+  return dir;
+}
+
+test('the Codex plan: providers at their proxy routes, the run token by name, the key on the Mac', () => {
+  const dir = tmp();
+  write(path.join(dir, 'applebox.yaml'), 'agent: codex\nllm: { openai: { secret: env:MY_KEY }, openrouter: {} }\n');
+  const cfg = loadConfig(dir, undefined, cleanEnv({ MY_KEY: 'sk-openai' }));
+  assert.equal(adapterFor(cfg), codex);
+  const plan = makePlan(cfg, { kind: 'agent', args: ['exec', 'hi'] }, GW, 47100, false);
+  assert.equal(plan.spec.env.CODEX_HOME, '/applebox/agent');
+  assert.deepEqual(plan.parentEnv, { APPLEBOX_TOKEN: TOKEN_VALUE });
+  const ups = plan.agent.upstreams.map((u) => [u.id, u.url, u.secret?.value ?? null]);
+  assert.deepEqual(ups, [['openai', 'https://api.openai.com/v1', 'sk-openai'], ['openrouter', 'https://openrouter.ai/api/v1', null]]);
+  assert.ok(plan.warnings.some((w) => /llm\.openrouter: Codex speaks the OpenAI Responses API/.test(w)));
+  assert.ok(plan.warnings.some((w) => /provider "openrouter": no key/.test(w)));
+  assert.deepEqual(plan.args.slice(-3), ['codex', 'exec', 'hi']);
+  assert.ok(!plan.args.join(' ').includes('sk-openai'));
+  assert.match(plan.image.tag, /^applebox\/base:codex-0\.175\.0-/);
+  // Without llm: the providers whose key is set on the Mac, else openai
+  const bare = tmp();
+  write(path.join(bare, 'applebox.yaml'), 'agent: codex\n');
+  assert.deepEqual(codex.plan(loadConfig(bare, undefined, cleanEnv()), 'http://gw:1', bare, tmp()).upstreams.map((u) => u.id), ['openai']);
+  assert.deepEqual(codex.plan(loadConfig(bare, undefined, cleanEnv({ XAI_API_KEY: 'x' })), 'http://gw:1', bare, tmp()).upstreams.map((u) => u.id), ['xai']);
+});
+
+test('the box Codex home: a cleaned config.toml, instructions and prompts; never auth, history, sessions or Mac paths', () => {
+  const env = cleanEnv({ OPENAI_API_KEY: 'sk-env' });
+  codexHost(env);
+  const dir = tmp();
+  write(path.join(dir, 'applebox.yaml'), 'agent: codex\n');
+  const cfg = loadConfig(dir, undefined, env);
+  const agentDir = path.join(tmp(), 'agent');
+  const p = codex.plan(cfg, 'http://gw:1', dir, agentDir);
+  p.write(agentDir, { token: 't'.repeat(40), cwd: dir, notice: 'You run inside applebox.' });
+  assert.deepEqual(fs.readdirSync(agentDir).sort(), ['AGENTS.md', 'config.toml', 'prompts']);
+  assert.equal(fs.readFileSync(path.join(agentDir, 'AGENTS.md'), 'utf8'), 'Use pnpm.\n\nYou run inside applebox.\n');
+  const text = fs.readFileSync(path.join(agentDir, 'config.toml'), 'utf8');
+  const conf = JSON.parse(JSON.stringify(parseToml(text))) as Record<string, any>;
+  assert.equal(conf.model, 'gpt-6');
+  assert.equal(conf.approval_policy, 'on-request');
+  assert.equal(conf.sandbox_mode, 'danger-full-access');
+  assert.equal(conf.model_provider, 'applebox-openai');
+  assert.deepEqual(conf.model_providers, { 'applebox-openai': { name: 'openai (applebox proxy)', base_url: 'http://gw:1/llm/openai', env_key: 'APPLEBOX_TOKEN', wire_api: 'responses' } });
+  assert.deepEqual(conf.projects, { [dir]: { trust_level: 'trusted' } });
+  assert.equal(conf.check_for_update_on_startup, false);
+  assert.deepEqual([conf.analytics.enabled, conf.feedback.enabled, conf.otel.exporter], [false, false, 'none']);
+  assert.deepEqual(conf.mcp_servers.docs, { command: 'npx', args: ['docs-mcp'], env: { DOCS_REGION: 'eu' } });
+  assert.deepEqual(conf.profiles.fast, { model: 'gpt-6-mini' });
+  for (const x of ['notify', 'sk-literal', 'elsewhere', 'azure', 'secret-project', 'sk-mcp', 'sk-docs', 'sk-env', 'sk-codex-secret', 'private history']) assert.ok(!text.includes(x), x);
+  // Sessions: ~/.applebox, never the Mac's ~/.codex/sessions (it holds every folder's)
+  assert.deepEqual(p.binds, [{ host: path.join(cfg.stateDir, 'codex-sessions'), at: '/applebox/agent/sessions', mode: 'rw' }]);
+  write(path.join(dir, 'applebox.yaml'), 'agent: codex\nsessions: ephemeral\ncodex: none\n');
+  const none = codex.plan(loadConfig(dir, undefined, env), 'http://gw:1', dir, agentDir);
+  assert.deepEqual(none.binds, []);
+  none.write(agentDir, { token: 't'.repeat(40), cwd: dir, notice: null });
+  assert.deepEqual(fs.readdirSync(agentDir), ['config.toml']);
+});
+
+test('the opencode plan and its config dir: providers at the proxy, {env:APPLEBOX_TOKEN}, nothing of the Mac\'s keys', () => {
+  const env = cleanEnv({ ANTHROPIC_API_KEY: 'sk-ant', OPENAI_API_KEY: 'sk-oai' });
+  const host = path.join(env.XDG_CONFIG_HOME!, 'opencode');
+  write(path.join(host, 'AGENTS.md'), 'Be brief.\n');
+  write(path.join(host, 'agents', 'review.md'), '# review');
+  write(path.join(host, 'node_modules', 'x', 'index.js'), '');
+  write(
+    path.join(host, 'opencode.jsonc'),
+    `{
+  // my setup
+  "model": "anthropic/claude-sonnet-5-5",
+  "theme": "a//b", /* not a comment inside a string */
+  "providers": { "anthropic": { "settings": { "apiKey": "sk-literal", "baseURL": "https://elsewhere" } } },
+  "provider": { "openai": { "options": { "apiKey": "sk-old" } } },
+  "mcp": { "docs": { "type": "local", "command": ["npx", "docs"], "environment": { "DOCS_TOKEN": "sk-docs", "REGION": "eu" } } },
+}`,
+  );
+  const dir = tmp();
+  write(path.join(dir, 'applebox.yaml'), 'agent: opencode\n');
+  const cfg = loadConfig(dir, undefined, env);
+  assert.equal(adapterFor(cfg), opencode);
+  const plan = makePlan(cfg, { kind: 'agent', args: ['run', 'hi'] }, GW, 47100, false);
+  assert.deepEqual([plan.spec.env.XDG_CONFIG_HOME, plan.spec.env.XDG_DATA_HOME], ['/applebox/agent', '/applebox/agent/data']);
+  assert.deepEqual(plan.agent.upstreams.map((u) => [u.id, u.secret?.source]), [['anthropic', 'env ANTHROPIC_API_KEY'], ['openai', 'env OPENAI_API_KEY']]);
+  assert.deepEqual(plan.args.slice(-3), ['opencode', 'run', 'hi']);
+  assert.ok(plan.spec.binds.some((b) => b.host === path.join(cfg.stateDir, 'opencode-data') && b.at === '/applebox/agent/data/opencode'));
+  const agentDir = path.join(tmp(), 'agent');
+  plan.agent.write(agentDir, { token: 't'.repeat(40), cwd: dir, notice: 'You run inside applebox.' });
+  const conf = path.join(agentDir, 'opencode');
+  assert.deepEqual(fs.readdirSync(conf).sort(), ['AGENTS.md', 'agents', 'opencode.json']);
+  assert.equal(fs.readFileSync(path.join(conf, 'AGENTS.md'), 'utf8'), 'Be brief.\n\nYou run inside applebox.\n');
+  const text = fs.readFileSync(path.join(conf, 'opencode.json'), 'utf8');
+  const json = JSON.parse(text);
+  assert.equal(json.model, 'anthropic/claude-sonnet-5-5');
+  assert.equal(json.theme, 'a//b');
+  assert.deepEqual(json.providers, {
+    anthropic: { settings: { baseURL: `http://${GW}:47100/llm/anthropic/v1`, apiKey: '{env:APPLEBOX_TOKEN}' } },
+    openai: { settings: { baseURL: `http://${GW}:47100/llm/openai`, apiKey: '{env:APPLEBOX_TOKEN}' } },
+  });
+  assert.deepEqual(json.enabled_providers, ['anthropic', 'openai']);
+  assert.deepEqual([json.update, json.share, json.provider], ['disable', 'disabled', undefined]);
+  assert.deepEqual(json.mcp.docs.environment, { REGION: 'eu' });
+  for (const x of ['sk-literal', 'elsewhere', 'sk-old', 'sk-docs', 'sk-ant', 'sk-oai']) assert.ok(!text.includes(x), x);
+});
+
+test('the Codex and opencode images: their npm packages, scripts only where the binary is picked at install', () => {
+  const dir = tmp();
+  write(path.join(dir, 'applebox.yaml'), 'agent: codex\ncodex_version: 0.170.0\n');
+  const c = agentImage(loadConfig(dir, undefined, cleanEnv()));
+  assert.deepEqual([c.name, c.version], ['codex', '0.170.0']);
+  assert.match(c.install, /--ignore-scripts .*@openai\/codex@0\.170\.0/);
+  write(path.join(dir, 'applebox.yaml'), 'agent: opencode\n');
+  const o = agentImage(loadConfig(dir, undefined, cleanEnv()));
+  assert.deepEqual([o.name, o.version], ['opencode', '1.19.6']);
+  assert.match(o.install, /opencode-ai@1\.19\.6/);
+  assert.doesNotMatch(o.install, /--ignore-scripts/);
+});
+
+test('stripJsonc keeps strings and drops comments and trailing commas', () => {
+  assert.deepEqual(JSON.parse(stripJsonc('{ "a": "x//y", /* c */ "b": "\\"//", // d\n "c": [1,], }')), { a: 'x//y', b: '"//', c: [1] });
 });

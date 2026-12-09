@@ -6,9 +6,9 @@ the shape before you write it.
 ## Setup
 
 ```sh
-git clone https://github.com/pkcpkc/pi-apple-container.git && cd pi-apple-container
+git clone https://github.com/pkcpkc/agent-applebox.git && cd agent-applebox
 npm install          # also builds dist/
-npm link             # `applebox` and `pibox` on your PATH, running this checkout
+npm link             # `applebox` on your PATH, running this checkout
 ```
 
 A checkout runs `src/` directly (Node ≥ 23.6 strips the types), so there is nothing to rebuild while developing. The

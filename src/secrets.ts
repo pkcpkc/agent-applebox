@@ -1,8 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 
 export const KEYCHAIN_SERVICE = 'applebox';
-/** Where pibox stored keys: still read, so a Mac that used pibox keeps working. */
-export const LEGACY_KEYCHAIN_SERVICE = 'pibox';
 
 /** A key and where it came from (the source is shown by print/doctor; the key never is). */
 export interface Secret {
@@ -12,8 +10,8 @@ export interface Secret {
 
 export class SecretError extends Error {}
 
-/** `APPLEBOX_KEYCHAIN=off` (or `PIBOX_KEYCHAIN=off`) keeps applebox out of the Keychain (tests, CI). */
-const keychainOff = (env: NodeJS.ProcessEnv) => env.APPLEBOX_KEYCHAIN === 'off' || env.PIBOX_KEYCHAIN === 'off';
+/** `APPLEBOX_KEYCHAIN=off` keeps applebox out of the Keychain (tests, CI). */
+const keychainOff = (env: NodeJS.ProcessEnv) => env.APPLEBOX_KEYCHAIN === 'off';
 
 function keychain(service: string, account: string): string | null {
   const r = spawnSync('security', ['find-generic-password', '-s', service, '-a', account, '-w'], { encoding: 'utf8' });
@@ -39,8 +37,6 @@ export function resolveRef(ref: string, env: NodeJS.ProcessEnv = process.env): S
     if (keychainOff(env)) throw new SecretError(`The Keychain is off (APPLEBOX_KEYCHAIN=off): cannot read ${ref}`);
     const value = keychain(service, account);
     if (value) return { value, source: `keychain ${service}/${account}` };
-    const legacy = slash < 0 ? keychain(LEGACY_KEYCHAIN_SERVICE, account) : null;
-    if (legacy) return { value: legacy, source: `keychain ${LEGACY_KEYCHAIN_SERVICE}/${account}` };
     throw new SecretError(`No Keychain item "${service}" / "${account}" (store it: applebox secret set ${slash < 0 ? account : ref})`);
   }
   if (kind === 'env') {
@@ -64,11 +60,8 @@ export function resolvePiKey(value: string, where: string, env: NodeJS.ProcessEn
 
 export function keychainLookup(account: string, env: NodeJS.ProcessEnv = process.env): Secret | null {
   if (keychainOff(env)) return null;
-  for (const service of [KEYCHAIN_SERVICE, LEGACY_KEYCHAIN_SERVICE]) {
-    const value = keychain(service, account);
-    if (value) return { value, source: `keychain ${service}/${account}` };
-  }
-  return null;
+  const value = keychain(KEYCHAIN_SERVICE, account);
+  return value ? { value, source: `keychain ${KEYCHAIN_SERVICE}/${account}` } : null;
 }
 
 /** Stores a key with hidden input (security prompts for it, so it never touches argv or shell history). */
@@ -77,11 +70,7 @@ export function storeSecret(account: string): boolean {
   return r.status === 0;
 }
 
-/** Deletes the key from both services (applebox and pibox's old one); true when one was there. */
+/** Deletes the key; true when one was there. */
 export function deleteSecret(account: string): boolean {
-  let any = false;
-  for (const service of [KEYCHAIN_SERVICE, LEGACY_KEYCHAIN_SERVICE]) {
-    if (spawnSync('security', ['delete-generic-password', '-s', service, '-a', account], { stdio: 'ignore' }).status === 0) any = true;
-  }
-  return any;
+  return spawnSync('security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account], { stdio: 'ignore' }).status === 0;
 }

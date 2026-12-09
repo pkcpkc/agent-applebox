@@ -5,12 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 pibox becomes **applebox** (package `agent-applebox`): any coding agent, one network per box, and a gate to Xcode.
 
 ### Added
-- Agent adapters: `agent: pi | claude`. Claude Code runs with a Console API key through the proxy
+- Agent adapters: `agent: pi | claude | codex | opencode`. Claude Code runs with a Console API key through the proxy
   (`ANTHROPIC_BASE_URL`, the run token as `ANTHROPIC_API_KEY`), its config dir copied from `~/.claude` without
   credentials, OAuth state or credential helpers, and managed settings that allow only the custom endpoint.
+- Codex (`agent: codex`, `codex:` layers, `codex_version`): every `llm:` route is a model provider `applebox-<id>`
+  reading the run token from `$APPLEBOX_TOKEN`; `~/.codex/config.toml` is copied in cleaned (no other providers,
+  `notify`, bearer tokens, OTel, project entries), never `auth.json`, history or sessions. Its own sandbox is off.
+- opencode (`agent: opencode`, `opencode:` layers, `opencode_version`): `providers.<id>.settings` point at the proxy
+  with `{env:APPLEBOX_TOKEN}`; `~/.config/opencode/opencode.json(c)` is copied in cleaned, never the data dir.
 - One network per run or box: host-only, its own `/24` from `10.213.0.0/16`, deleted after the run. The proxy listens
   on port 47100 of the box's own gateway.
 - `applebox firewall [--install|--uninstall]`: a pf anchor that lets box networks reach only the proxy and gate ports.
@@ -25,8 +32,14 @@ pibox becomes **applebox** (package `agent-applebox`): any coding agent, one net
 - `doctor` checks the pf anchor, the gate (sshd, agent-gate, `srt`, golden simulator) and stale box networks.
 
 ### Changed
-- The command is `applebox`; `pibox` stays as an alias that runs pi. `applebox.yaml`, `~/.applebox`, the Keychain
-  service `applebox`, `$APPLEBOX_TOKEN`, `${APPLEBOX_BASE}`; the old names are still read.
+- The command is `applebox`; the `pibox` command is gone. `applebox.yaml`, `~/.applebox`, the Keychain service
+  `applebox`, `$APPLEBOX_TOKEN`, `${APPLEBOX_BASE}`.
+
+### Removed
+- Compatibility with pibox: `pibox.yaml`, `~/.pibox` and `$PIBOX_HOME`, the Keychain service `pibox`,
+  `${PIBOX_BASE}`, `$PIBOX`, `$PIBOX_OUTPUTS`, `PIBOX_DISABLE` and `PIBOX_KEYCHAIN` are no longer read or set. Move
+  `pibox.yaml` to `applebox.yaml`, `~/.pibox` to `~/.applebox`, store keys again with `applebox secret set`, and
+  delete the old shared network (`container network delete pibox`).
 - Works with `container` 0.12+ JSON (`configuration`, `status.networks`), tested with 1.7.1.
 - The base image includes the OpenSSH client.
 

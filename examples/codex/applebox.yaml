@@ -1,0 +1,11 @@
+# Codex CLI in a box, with an OpenAI API key that stays on the Mac.
+#   applebox secret set openai          # once: the key goes into the Keychain
+#   cd examples/codex && applebox -- exec "explain this repo"
+agent: codex
+dockerfile: ./Dockerfile
+# codex: [host]                        # your ~/.codex: config.toml (cleaned), AGENTS.md, prompts, skills (never auth.json)
+llm:
+  openai: {}                           # secret: keychain:openai | env:NAME; upstream: a gateway that serves the Responses API
+workdir: ../..
+egress:
+  allow: [registry.npmjs.org]

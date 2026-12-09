@@ -1,7 +1,6 @@
 node_modules/
 dist/
 coverage/
-.pibox/
 examples/*/out/
 *.log
 .DS_Store

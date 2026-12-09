@@ -19,15 +19,13 @@ test('the base stage: node, the agent, ssh for the gate, the entry script, a non
   assert.match(ENTRY_SCRIPT, /APPLEBOX_PROXY_ADDR[\s\S]*exec "\$@"/);
 });
 
-test('a user Dockerfile goes on top of the base stage (APPLEBOX_BASE, or pibox\'s PIBOX_BASE)', () => {
+test('a user Dockerfile goes on top of the base stage (APPLEBOX_BASE)', () => {
   const out = composeDockerfile(PI, 'ARG APPLEBOX_BASE\nFROM ${APPLEBOX_BASE}\nRUN apt-get install -y jq\n');
   assert.match(out, /^FROM applebox$/m);
   assert.doesNotMatch(out, /ARG APPLEBOX_BASE/);
   assert.ok(out.indexOf('AS applebox') < out.indexOf('FROM applebox\n'));
   assert.ok(composeDockerfile(PI, 'FROM python:3.12 AS py\nRUN x\nFROM $APPLEBOX_BASE\nCOPY --from=py /x /x\n').includes('FROM applebox\nCOPY'));
-  const old = composeDockerfile(PI, 'ARG PIBOX_BASE\nFROM ${PIBOX_BASE}\nRUN x\n');
-  assert.match(old, /^FROM applebox$/m);
-  assert.doesNotMatch(old, /ARG PIBOX_BASE/);
+  assert.throws(() => composeDockerfile(PI, 'ARG PIBOX_BASE\nFROM ${PIBOX_BASE}\nRUN x\n'), /start it FROM \$\{APPLEBOX_BASE\}/);
   assert.equal(composeDockerfile(PI, null), baseStage(PI));
 });
 

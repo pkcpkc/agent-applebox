@@ -29,6 +29,9 @@ applebox secret set anthropic
 echo 'agent: claude' > applebox.yaml
 ```
 
+For Codex, store an OpenAI API key and use `agent: codex`. For opencode, store a key for each provider you use
+(`applebox secret set anthropic`, `… openai`) and use `agent: opencode`.
+
 ## 3. Run the agent
 
 ```sh

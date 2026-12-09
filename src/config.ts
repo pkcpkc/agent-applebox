@@ -4,12 +4,13 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 
-/** The config file `applebox init` writes; `pibox.yaml` (the old name) is still read. */
+/** The config file `applebox init` writes and every run looks for. */
 export const CONFIG_FILE = 'applebox.yaml';
-export const CONFIG_FILES = [CONFIG_FILE, 'pibox.yaml'] as const;
 export const DEFAULT_PI_VERSION = '1.6.0';
 export const DEFAULT_CLAUDE_VERSION = '2.1.337';
-export const AGENTS = ['pi', 'claude'] as const;
+export const DEFAULT_CODEX_VERSION = '0.175.0';
+export const DEFAULT_OPENCODE_VERSION = '1.19.6';
+export const AGENTS = ['pi', 'claude', 'codex', 'opencode'] as const;
 export type AgentName = (typeof AGENTS)[number];
 
 /** What a gate shim is called in the box. */
@@ -71,12 +72,18 @@ const fragment = z
   .object({
     extends: z.array(z.string()).optional(),
     name: z.string().regex(/^[a-z0-9][a-z0-9_.-]*$/, 'lowercase letters, digits, _ . - only').optional(),
-    /** The coding agent in the box: pi (the default) or claude (Claude Code). */
+    /** The coding agent in the box: pi (the default), claude (Claude Code), codex (OpenAI Codex CLI) or opencode. */
     agent: z.enum(AGENTS).optional(),
     pi_version: z.string().optional(),
     claude_version: z.string().optional(),
+    codex_version: z.string().optional(),
+    opencode_version: z.string().optional(),
     /** Claude Code config dirs, layered like pi's: `host` (this Mac's ~/.claude, never its credentials), a path, or `none`. */
     claude: z.union([z.string(), z.array(z.string())]).optional(),
+    /** Codex config dirs, layered: `host` (this Mac's ~/.codex, never auth.json or sessions), a path, or `none`. */
+    codex: z.union([z.string(), z.array(z.string())]).optional(),
+    /** opencode config dirs, layered: `host` (this Mac's ~/.config/opencode), a path, or `none`. */
+    opencode: z.union([z.string(), z.array(z.string())]).optional(),
     dockerfile: z.string().optional(),
     /** pi agent dirs, layered in order: `host` (this Mac's pi, or the launcher's), a path, or `none`. */
     pi: z.union([z.string(), z.array(z.string())]).optional(),
@@ -86,7 +93,7 @@ const fragment = z
     /** A folder pi writes its results to (read-write), listed at the end of the run. */
     outputs: z.union([z.literal(false), z.string(), z.object({ path: z.string(), at: where.optional() }).strict()]).optional(),
     mounts: z.array(mount).optional(),
-    /** project: next to this Mac's pi sessions for the folder; isolated: ~/.applebox/<name>; ephemeral; or a path. */
+    /** project: next to this Mac's pi or Claude Code sessions for the folder (codex, opencode: as isolated); isolated: ~/.applebox/<name>; ephemeral; or a path. */
     sessions: z.string().optional(),
     llm: z.record(z.string(), llmProvider).optional(),
     services: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), service).optional(),
@@ -143,7 +150,9 @@ export interface Config {
   agent: AgentName;
   piVersion: string;
   claudeVersion: string;
-  /** The project's applebox.yaml (or pibox.yaml), or where `applebox allow` creates one. */
+  codexVersion: string;
+  opencodeVersion: string;
+  /** The project's applebox.yaml, or where `applebox allow` creates one. */
   configPath: string;
   configExists: boolean;
   /** Every file merged, in order (defaults, extends, the project file). */
@@ -153,6 +162,10 @@ export interface Config {
   pi: PiLayer[];
   /** Claude Code config dirs, layered (host = this Mac's ~/.claude). */
   claude: string[];
+  /** Codex config dirs, layered (host = this Mac's ~/.codex). */
+  codex: string[];
+  /** opencode config dirs, layered (host = this Mac's ~/.config/opencode). */
+  opencode: string[];
   workdir: Bind | null;
   outputs: Bind | null;
   mounts: Bind[];
@@ -178,31 +191,21 @@ export interface Config {
   origin: { cwd: string; explicit?: string; env: NodeJS.ProcessEnv };
 }
 
-/**
- * applebox's state folder: $APPLEBOX_HOME, else $PIBOX_HOME, else ~/.applebox (or ~/.pibox, when only that one exists:
- * a Mac that ran pibox keeps its defaults, sessions and egress log).
- */
+/** applebox's state folder: $APPLEBOX_HOME, else ~/.applebox. */
 export function appleboxHome(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.APPLEBOX_HOME) return env.APPLEBOX_HOME;
-  if (env.PIBOX_HOME) return env.PIBOX_HOME;
-  const home = env.HOME || os.homedir();
-  const next = path.join(home, '.applebox');
-  const old = path.join(home, '.pibox');
-  return !fs.existsSync(next) && fs.existsSync(old) ? old : next;
+  return env.APPLEBOX_HOME || path.join(env.HOME || os.homedir(), '.applebox');
 }
 
 export function expandHome(p: string): string {
   return p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
 }
 
-/** The nearest applebox.yaml (or pibox.yaml) from `start` upwards. */
+/** The nearest applebox.yaml from `start` upwards. */
 export function findConfig(start: string): string | null {
   let dir = path.resolve(start);
   for (;;) {
-    for (const f of CONFIG_FILES) {
-      const candidate = path.join(dir, f);
-      if (fs.existsSync(candidate)) return candidate;
-    }
+    const candidate = path.join(dir, CONFIG_FILE);
+    if (fs.existsSync(candidate)) return candidate;
     const parent = path.dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -262,6 +265,9 @@ export function parseConfig(text: string, file: string): Fragment {
   return validate(data, file);
 }
 
+/** The config keys that list an agent's config dirs, in layers. */
+const LAYER_KEYS = ['pi', 'claude', 'codex', 'opencode'] as const;
+
 const resolveFrom = (base: string, p: string): string => path.resolve(base, expandHome(p));
 
 /** Makes a fragment's relative paths absolute (from its own file's folder), so fragments merge cleanly. */
@@ -270,7 +276,10 @@ function absolutize(f: Fragment, base: string): Fragment {
   const out: Fragment = { ...f };
   if (f.dockerfile) out.dockerfile = r(f.dockerfile);
   if (f.pi !== undefined) out.pi = (Array.isArray(f.pi) ? f.pi : [f.pi]).map((p) => (p === 'host' || p === 'none' ? p : r(p)));
-  if (f.claude !== undefined) out.claude = (Array.isArray(f.claude) ? f.claude : [f.claude]).map((p) => (p === 'host' || p === 'none' ? p : r(p)));
+  for (const k of LAYER_KEYS) {
+    const v = f[k];
+    if (v !== undefined) out[k] = (Array.isArray(v) ? v : [v]).map((p) => (p === 'host' || p === 'none' ? p : r(p)));
+  }
   if (typeof f.workdir === 'string') out.workdir = { path: r(f.workdir) };
   else if (f.workdir && typeof f.workdir === 'object' && f.workdir.path) out.workdir = { ...f.workdir, path: r(f.workdir.path) };
   if (typeof f.outputs === 'string') out.outputs = { path: r(f.outputs) };
@@ -280,12 +289,12 @@ function absolutize(f: Fragment, base: string): Fragment {
   return out;
 }
 
-/** Later wins; lists add up (allow, mounts, ports, pass_env), except `pi` and `claude`, which a later file replaces. */
+/** Later wins; lists add up (allow, mounts, ports, pass_env), except the agent layers, which a later file replaces. */
 function merge(a: Fragment, b: Fragment): Fragment {
   const out: Record<string, unknown> = { ...a };
   for (const [k, v] of Object.entries(b)) {
     const prev = out[k];
-    if (k === 'pi' || k === 'claude' || k === 'extends') out[k] = v;
+    if ((LAYER_KEYS as readonly string[]).includes(k) || k === 'extends') out[k] = v;
     else if (Array.isArray(prev) && Array.isArray(v)) out[k] = [...new Set([...prev, ...v].map((x) => JSON.stringify(x)))].map((x) => JSON.parse(x));
     else if (prev && v && typeof prev === 'object' && typeof v === 'object' && !Array.isArray(v)) out[k] = merge(prev as Fragment, v as Fragment);
     else out[k] = v;
@@ -318,10 +327,18 @@ export const hostAgentDir = (env: NodeJS.ProcessEnv = process.env): string =>
 export const hostClaudeDir = (env: NodeJS.ProcessEnv = process.env): string =>
   path.resolve(expandHome(env.CLAUDE_CONFIG_DIR ?? path.join(env.HOME || os.homedir(), '.claude')));
 
+/** This Mac's Codex home. */
+export const hostCodexDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  path.resolve(expandHome(env.CODEX_HOME ?? path.join(env.HOME || os.homedir(), '.codex')));
+
+/** This Mac's opencode config dir: $XDG_CONFIG_HOME/opencode, else ~/.config/opencode. */
+export const hostOpencodeDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  path.resolve(expandHome(path.join(env.XDG_CONFIG_HOME ?? path.join(env.HOME || os.homedir(), '.config'), 'opencode')));
+
 /**
  * The config for a run in `cwd`: ~/.applebox/defaults.yaml, then the nearest applebox.yaml (or `explicit`), each with
  * what it extends. With neither: this folder, read-write at its own path, this Mac's pi without its keys, no egress.
- * $APPLEBOX_AGENT (the `pibox` command sets it to pi) wins over `agent:`.
+ * $APPLEBOX_AGENT (the shims set it) wins over `agent:`.
  */
 export function loadConfig(cwd: string, explicit?: string, env: NodeJS.ProcessEnv = process.env): Config {
   const found = explicit ? path.resolve(cwd, explicit) : findConfig(cwd);
@@ -362,11 +379,13 @@ export function loadConfig(cwd: string, explicit?: string, env: NodeJS.ProcessEn
     ? []
     : piList.map((p) => (p === 'host' ? { kind: 'host', dir: hostAgentDir(vars) } : { kind: 'dir', dir: mustExist('pi', p, 'dir') }));
 
-  const claudeList = f.claude === undefined ? ['host'] : (f.claude as string[]);
-  const claude = claudeList.includes('none') ? [] : claudeList.map((p) => (p === 'host' ? hostClaudeDir(vars) : mustExist('claude', p, 'dir')));
+  const layers = (key: 'claude' | 'codex' | 'opencode', host: string): string[] => {
+    const list = f[key] === undefined ? ['host'] : (f[key] as string[]);
+    return list.includes('none') ? [] : list.map((p) => (p === 'host' ? host : mustExist(key, p, 'dir')));
+  };
 
   const agentEnv = env.APPLEBOX_AGENT;
-  if (agentEnv !== undefined && !(AGENTS as readonly string[]).includes(agentEnv)) throw new ConfigError(`APPLEBOX_AGENT=${agentEnv}: use ${AGENTS.join(' or ')}`);
+  if (agentEnv !== undefined && !(AGENTS as readonly string[]).includes(agentEnv)) throw new ConfigError(`APPLEBOX_AGENT=${agentEnv}: use ${AGENTS.join(', ')}`);
   const agent = (agentEnv as AgentName | undefined) ?? f.agent ?? 'pi';
 
   let gateCfg: GateConfig | null = null;
@@ -395,13 +414,17 @@ export function loadConfig(cwd: string, explicit?: string, env: NodeJS.ProcessEn
     agent,
     piVersion: f.pi_version ?? DEFAULT_PI_VERSION,
     claudeVersion: f.claude_version ?? DEFAULT_CLAUDE_VERSION,
+    codexVersion: f.codex_version ?? DEFAULT_CODEX_VERSION,
+    opencodeVersion: f.opencode_version ?? DEFAULT_OPENCODE_VERSION,
     configPath,
     configExists: !!found,
     sources,
     baseDir,
     dockerfile: f.dockerfile ? mustExist('dockerfile', f.dockerfile, 'file') : null,
     pi,
-    claude,
+    claude: layers('claude', hostClaudeDir(vars)),
+    codex: layers('codex', hostCodexDir(vars)),
+    opencode: layers('opencode', hostOpencodeDir(vars)),
     workdir,
     outputs,
     mounts: (f.mounts ?? []).map((m, i) => {
